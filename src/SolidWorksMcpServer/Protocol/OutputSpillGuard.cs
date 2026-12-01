@@ -29,6 +29,11 @@ namespace SolidWorksMcpServer.Protocol
                 return json;
 
             int threshold = GetThresholdBytes();
+            if (string.Equals(toolName, "sw_inspect_helpers", StringComparison.OrdinalIgnoreCase) &&
+                string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("SW_MCP_SPILL_BYTES")))
+            {
+                threshold = 8192;
+            }
             if (json.Length <= threshold)
                 return json;
 

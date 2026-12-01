@@ -567,35 +567,41 @@ def simplify_prop_type(prop_val: Any) -> str:
     return "object" if "properties" in prop_val else "any"
 
 
-def walk_schema_descriptions_and_noise(node: Any) -> tuple[list[str], dict[str, Any]]:
+def walk_schema_descriptions_and_noise(node: Any) -> tuple[list[str], dict[str, Any], dict[str, Any]]:
     descriptions: list[str] = []
 
-    def strip_node(obj: Any) -> Any:
+    def strip_node(obj: Any, strip_noise: bool) -> Any:
         if isinstance(obj, dict):
             cleaned: dict[str, Any] = {}
             for k, val in obj.items():
                 if k == "description" and isinstance(val, str):
-                    descriptions.append(val)
+                    if strip_noise:
+                        descriptions.append(val)
                     continue
-                if k in {"title", "examples", "$comment"}:
+                if strip_noise and k in {"title", "examples", "$comment"}:
                     continue
-                if k == "default" and val is None:
+                if strip_noise and k == "default" and val is None:
                     continue
-                if k == "anyOf" and isinstance(val, list) and len(val) == 2:
+                if strip_noise and k == "anyOf" and isinstance(val, list) and len(val) == 2:
                     non_null = [x for x in val if not (isinstance(x, dict) and x.get("type") == "null")]
                     if len(non_null) == 1 and isinstance(non_null[0], dict):
-                        merged = strip_node(non_null[0])
+                        merged = strip_node(non_null[0], strip_noise)
                         if isinstance(merged, dict):
                             cleaned.update(merged)
                             continue
-                cleaned[k] = strip_node(val)
+                cleaned[k] = strip_node(val, strip_noise)
             return cleaned
         if isinstance(obj, list):
-            return [strip_node(x) for x in obj]
+            return [strip_node(x, strip_noise) for x in obj]
         return obj
 
-    stripped = strip_node(node)
-    return descriptions, stripped if isinstance(stripped, dict) else {}
+    desc_only_stripped = strip_node(node, False)
+    fully_stripped = strip_node(node, True)
+    return (
+        descriptions,
+        desc_only_stripped if isinstance(desc_only_stripped, dict) else {},
+        fully_stripped if isinstance(fully_stripped, dict) else {},
+    )
 
 
 def extract_documented_utilities(all_prose: str) -> set[str]:
@@ -621,7 +627,7 @@ def analyze_tool_schema(tool_def: dict[str, Any], is_eager: bool = False) -> dic
     total_toks = estimate_tokens(serialized)
     out_schema_toks = estimate_tokens(json.dumps(out_schema, separators=(",", ":"))) if out_schema else 0
 
-    param_descs, stripped_schema = walk_schema_descriptions_and_noise(in_schema)
+    param_descs, desc_only_stripped, stripped_schema = walk_schema_descriptions_and_noise(in_schema)
     combined_prose = top_desc + "\n" + "\n".join(param_descs)
 
     code_blocks = _CODE_BLOCK_RE.findall(combined_prose)
@@ -660,8 +666,9 @@ def analyze_tool_schema(tool_def: dict[str, Any], is_eager: bool = False) -> dic
     l2_catalog_toks = min(raw_l2_toks, max(0, total_toks - l0_core_toks - schema_bloat_toks))
     l1_rules_toks = max(0, total_toks - l0_core_toks - l2_catalog_toks - schema_bloat_toks)
 
+    desc_only_toks = estimate_tokens(json.dumps(desc_only_stripped, separators=(",", ":")))
     stripped_in_toks = estimate_tokens(json.dumps(stripped_schema, separators=(",", ":")))
-    pydantic_noise_toks = max(0, structural_only_toks - stripped_in_toks)
+    pydantic_noise_toks = max(0, desc_only_toks - stripped_in_toks)
 
     cs_flag = is_csharp_tool(name, tool_def)
     doc_utils = extract_documented_utilities(combined_prose) if cs_flag else set()

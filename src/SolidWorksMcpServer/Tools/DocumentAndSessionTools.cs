@@ -15,20 +15,20 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_connect_status",
-                Description = "Inspect SOLIDWORKS connection/open documents, launch/restart via 3DEXPERIENCE in Edge, or manage the multi-agent session lock (status/claim/release/heartbeat/force_claim/force_unlock).",
+                Description = "Check SOLIDWORKS status/open docs, launch/restart via 3DEXPERIENCE, or manage session lock.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "lock_action", JsonHelper.Prop("string", "Session lock action.", "status", new[] { "status", "claim", "release", "heartbeat", "force_claim", "force_unlock" }) },
-                    { "agent_id", JsonHelper.Prop("string", "Optional agent/conversation ID for the session lock.") },
-                    { "task", JsonHelper.Prop("string", "Brief task summary shown on lock status.") },
-                    { "lease_ttl_seconds", JsonHelper.Prop("integer", "Idle lock timeout in seconds.", 900) },
-                    { "abort_running_worker", JsonHelper.Prop("boolean", "Terminate active worker PID on force_claim/force_unlock.", true) },
-                    { "launch_if_closed", JsonHelper.Prop("boolean", "Launch SOLIDWORKS via 3DEXPERIENCE in Edge if closed.", false) },
-                    { "restart_if_running", JsonHelper.Prop("boolean", "Restart SOLIDWORKS via 3DEXPERIENCE in Edge.", false) },
-                    { "force_restart", JsonHelper.Prop("boolean", "Force restart even with unsaved changes.", false) },
-                    { "wait_timeout_seconds", JsonHelper.Prop("integer", "Max seconds to wait for COM registration.", 90) },
-                    { "minimize_cef_ui", JsonHelper.Prop("boolean", "Unpin Task Pane and unload AURA add-in.", false) },
-                    { "include_all_loaded_docs", JsonHelper.Prop("boolean", "Include hidden/referenced component docs in open_documents.", false) }
+                    { "lock_action", JsonHelper.Prop("string", "Lock action.", "status", new[] { "status", "claim", "release", "heartbeat", "force_claim", "force_unlock" }) },
+                    { "agent_id", JsonHelper.Prop("string", "Agent ID.") },
+                    { "task", JsonHelper.Prop("string", "Task summary.") },
+                    { "lease_ttl_seconds", JsonHelper.Prop("integer", "Lock TTL (s).", 900) },
+                    { "abort_running_worker", JsonHelper.Prop("boolean", "Kill active worker on force.", true) },
+                    { "launch_if_closed", JsonHelper.Prop("boolean", "Launch via 3DEXPERIENCE if closed.", false) },
+                    { "restart_if_running", JsonHelper.Prop("boolean", "Restart via 3DEXPERIENCE.", false) },
+                    { "force_restart", JsonHelper.Prop("boolean", "Ignore unsaved changes.", false) },
+                    { "wait_timeout_seconds", JsonHelper.Prop("integer", "COM wait timeout (s).", 90) },
+                    { "minimize_cef_ui", JsonHelper.Prop("boolean", "Unpin Task Pane & unload AURA.", false) },
+                    { "include_all_loaded_docs", JsonHelper.Prop("boolean", "Include hidden docs.", false) }
                 }),
                 Handler = args => HandleConnectStatus(swMgr, args)
             });
@@ -36,11 +36,11 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_open_or_import_document",
-                Description = "Open a SOLIDWORKS file (.SLDPRT, .SLDASM, .SLDDRW) or import neutral CAD (.STEP, .STP, .IGES, .X_T), optionally enforcing MMGS or IPS units.",
+                Description = "Open SOLIDWORKS file or import neutral CAD (STEP/IGES/X_T).",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "file_path", JsonHelper.Prop("string", "Absolute path to the CAD file.") },
-                    { "unit_override", JsonHelper.Prop("string", "Optional unit system override: MMGS or IPS.") }
+                    { "file_path", JsonHelper.Prop("string", "Absolute CAD path.") },
+                    { "unit_override", JsonHelper.Prop("string", "MMGS or IPS.") }
                 }, "file_path"),
                 Handler = args => HandleOpenOrImport(swMgr, args)
             });
@@ -48,13 +48,13 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_create_document",
-                Description = "Create a new SOLIDWORKS part, assembly, or drawing and enforce domain-appropriate units (MMGS for 3D printing/Gridfinity/KiCad; IPS for woodworking/CNC/electrical/SendCutSend).",
+                Description = "Create new part/assembly/drawing with domain units (MMGS or IPS).",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "doc_type", JsonHelper.Prop("string", "Document type: part, assembly, or drawing.", "part", new[] { "part", "assembly", "drawing" }) },
-                    { "domain", JsonHelper.Prop("string", "Shop domain determining unit system.", "3d_printing", new[] { "3d_printing", "gridfinity", "electronics_kicad", "woodworking", "cnc_furniture_and_jigs", "residential_electrical", "sheet_metal_sendcutsend" }) },
-                    { "save_path", JsonHelper.Prop("string", "Optional file path to save immediately.") },
-                    { "template_path", JsonHelper.Prop("string", "Optional custom .PRTDOT/.ASMDOT/.DRWDOT template path.") }
+                    { "doc_type", JsonHelper.Prop("string", "Document type.", "part", new[] { "part", "assembly", "drawing" }) },
+                    { "domain", JsonHelper.Prop("string", "Shop domain.", "3d_printing", new[] { "3d_printing", "gridfinity", "electronics_kicad", "woodworking", "cnc_furniture_and_jigs", "residential_electrical", "sheet_metal_sendcutsend" }) },
+                    { "save_path", JsonHelper.Prop("string", "Save path.") },
+                    { "template_path", JsonHelper.Prop("string", "Custom template path.") }
                 }),
                 Handler = args => HandleCreateDocument(swMgr, args)
             });
@@ -62,16 +62,16 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_save_document",
-                Description = "Save the active (or specified) SOLIDWORKS document(s), optionally saving only dirty referenced sub-components via GetSaveFlag() instead of re-saving clean subassembly trees. When saving a Drawing (.SLDDRW), automatically exports/updates its multi-sheet .PDF by default (export_pdf=true).",
+                Description = "Save document(s) and auto-export .PDF for drawings.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "target_doc", JsonHelper.Prop("string", "Optional document title/path; defaults to active document.") },
-                    { "target_docs", JsonHelper.ArrayProp("string", "Batch mode: optional list of open document titles/paths to save in one call.") },
-                    { "save_path", JsonHelper.Prop("string", "Optional SaveAs path (single-document mode).") },
-                    { "save_all_components", JsonHelper.Prop("boolean", "Save dirty referenced assembly components (checks GetSaveFlag() to skip clean components).", false) },
-                    { "check_mate_health", JsonHelper.Prop("boolean", "Attach fast top-level mate_health summary (<5ms) on assembly saves.", true) },
-                    { "export_pdf", JsonHelper.Prop("boolean", "When saving a Drawing (.SLDDRW), automatically export/update the multi-sheet .PDF alongside it (set false only if pausing for clarifying questions before immediate further edits).", true) },
-                    { "export_pdf_path", JsonHelper.Prop("string", "Optional custom .PDF output path when saving a Drawing (.SLDDRW).") }
+                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") },
+                    { "target_docs", JsonHelper.ArrayProp("string", "Batch doc titles/paths.") },
+                    { "save_path", JsonHelper.Prop("string", "SaveAs path.") },
+                    { "save_all_components", JsonHelper.Prop("boolean", "Save dirty sub-components.", false) },
+                    { "check_mate_health", JsonHelper.Prop("boolean", "Attach mate_health.", true) },
+                    { "export_pdf", JsonHelper.Prop("boolean", "Auto-export drawing PDF.", true) },
+                    { "export_pdf_path", JsonHelper.Prop("string", "Custom PDF path.") }
                 }),
                 Handler = args => HandleSaveDocument(swMgr, args)
             });
@@ -185,7 +185,7 @@ namespace SolidWorksMcpServer.Tools
 
                 McpToolResult statusRes = null;
                 bool acquired = false;
-                int[] backoffsMs = { 0, 250, 500, 1000 };
+                int[] backoffsMs = { 0, 100 };
                 for (int attempt = 0; attempt < backoffsMs.Length; attempt++)
                 {
                     if (backoffsMs[attempt] > 0)
@@ -208,8 +208,7 @@ namespace SolidWorksMcpServer.Tools
                         com_sta_busy = true,
                         lock_acquired = claimMeta != null ? (bool?)JsonHelper.GetBool(claimMeta, "lock_acquired", false) : null,
                         session_lock = SwSessionLockManager.GetStatusPayload(),
-                        worker_crash_history = McpSupervisorHost.ReadCrashJournalSummary(),
-                        message = "SOLIDWORKS COM STA is currently busy executing another operation in another process (lock updated if claimed/renewed; retry status probe after the active COM call finishes)."
+                        message = "SOLIDWORKS COM STA is currently busy executing another operation in another process."
                     });
                 }
 
@@ -248,22 +247,8 @@ namespace SolidWorksMcpServer.Tools
             }
             else if (!launch)
             {
-                bool attached = false;
-                int[] attachBackoffsMs = { 0, 250, 500, 1000 };
-                for (int attempt = 0; attempt < attachBackoffsMs.Length; attempt++)
-                {
-                    if (attachBackoffsMs[attempt] > 0)
-                        System.Threading.Thread.Sleep(attachBackoffsMs[attempt]);
-                    if (swMgr.TryAttachOnly(out ISldWorks _))
-                    {
-                        attached = true;
-                        break;
-                    }
-                    if (System.Diagnostics.Process.GetProcessesByName("SLDWORKS").Length == 0)
-                        break;
-                }
-
-                if (!attached)
+                // Fast-path: single non-blocking ROT probe (no 1.75s Sleep loop on warm status checks).
+                if (!swMgr.TryAttachOnly(out ISldWorks _))
                 {
                     System.Diagnostics.Process[] running = System.Diagnostics.Process.GetProcessesByName("SLDWORKS");
                     if (running.Length > 0)
@@ -272,11 +257,9 @@ namespace SolidWorksMcpServer.Tools
                         {
                             connected = false,
                             running_pids = Array.ConvertAll(running, p => p.Id),
-                            visible_windows = ThreeDExperienceEdgeLauncher.DescribeSolidWorksWindows(),
                             lock_acquired = claimMeta != null ? (bool?)JsonHelper.GetBool(claimMeta, "lock_acquired", false) : null,
                             session_lock = SwSessionLockManager.GetStatusPayload(),
-                            worker_crash_history = McpSupervisorHost.ReadCrashJournalSummary(),
-                            message = "SLDWORKS.exe is running but its COM interface is not registered in the ROT yet (still loading add-ins, showing a modal/recovery dialog, or running as Administrator)."
+                            message = "SLDWORKS.exe is running but its COM interface is not registered in the ROT yet (still loading, modal dialog, or elevated)."
                         });
                     }
 
@@ -285,8 +268,7 @@ namespace SolidWorksMcpServer.Tools
                         connected = false,
                         lock_acquired = claimMeta != null ? (bool?)JsonHelper.GetBool(claimMeta, "lock_acquired", false) : null,
                         session_lock = SwSessionLockManager.GetStatusPayload(),
-                        worker_crash_history = McpSupervisorHost.ReadCrashJournalSummary(),
-                        message = "SOLIDWORKS is not running in this desktop session. Call sw_connect_status(launch_if_closed=true) to log into 3DEXPERIENCE in Edge and launch SOLIDWORKS Design."
+                        message = "SOLIDWORKS is not running. Call sw_connect_status(launch_if_closed=true) to launch."
                     });
                 }
             }
@@ -395,8 +377,7 @@ namespace SolidWorksMcpServer.Tools
                 open_documents = openDocs,
                 hidden_document_count = hiddenDocumentCount,
                 cef_ui_mitigation = cefMitigation,
-                launch_logs = launchResult != null ? launchResult.Logs : null,
-                worker_crash_history = McpSupervisorHost.ReadCrashJournalSummary()
+                launch_logs = launchResult != null ? launchResult.Logs : null
             });
         }
 

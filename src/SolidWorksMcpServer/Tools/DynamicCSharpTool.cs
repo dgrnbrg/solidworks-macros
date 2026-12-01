@@ -35,22 +35,22 @@ namespace SolidWorksMcpServer.Tools
         {
             Dictionary<string, object> props = new Dictionary<string, object>
             {
-                { "code_body", JsonHelper.Prop("string", "C# method body returning object. Globals: swApp, swModel, swPart, swAssy, swDraw, log. SwHelper domains: DocUi, Select, Sketch, Feature, Assembly (inspect via sw_inspect_helpers).") },
+                { "code_body", JsonHelper.Prop("string", "C# body (globals: swApp, swModel, swPart, swAssy, swDraw, log; see sw_inspect_helpers).") },
                 { "undo_name", JsonHelper.Prop("string", "Undo label.", "MCP Dynamic C#") },
-                { "rollback_on_error", JsonHelper.Prop("boolean", "Undo edits on exception.", true) },
-                { "use_undo_transaction", JsonHelper.Prop("boolean", "Wrap in Undo transaction.", true) },
-                { "suppress_ui", JsonHelper.Prop("boolean", "Suppress viewport/tree updates and run EditRebuild3() once in finally.", true) },
-                { "additional_usings", JsonHelper.ArrayProp("string", "Extra C# namespaces.") },
-                { "compile_only", JsonHelper.Prop("boolean", "Compile-check only without SOLIDWORKS.", false) },
-                { "allow_disconnected", JsonHelper.Prop("boolean", "Run even when SOLIDWORKS is closed.", false) },
-                { "target_doc", JsonHelper.Prop("string", "Target document title/path.") }
+                { "rollback_on_error", JsonHelper.Prop("boolean", "Undo on error.", true) },
+                { "use_undo_transaction", JsonHelper.Prop("boolean", "Undo scope.", true) },
+                { "suppress_ui", JsonHelper.Prop("boolean", "Suppress UI & auto-rebuild.", true) },
+                { "additional_usings", JsonHelper.ArrayProp("string", "Extra usings.") },
+                { "compile_only", JsonHelper.Prop("boolean", "Compile only.", false) },
+                { "allow_disconnected", JsonHelper.Prop("boolean", "Run if SW closed.", false) },
+                { "target_doc", JsonHelper.Prop("string", "Doc title/path.") }
             };
             PostEditPipeline.AddSchemaProperties(props, defaultReturnSummary: false);
 
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_execute_csharp",
-                Description = "Compile (Roslyn C#, cached) and run C# against live SOLIDWORKS COM (swApp, swModel, swPart, swAssy, swDraw, log) + SwHelper.* with auto UI suppression, Undo, and final EditRebuild3(). Call sw_inspect_helpers for SwHelper signatures.",
+                Description = "Compile & run C# against SOLIDWORKS COM + SwHelper (auto UI suppress & rebuild).",
                 InputSchema = JsonHelper.Schema(props, "code_body"),
                 Handler = args => HandleExecuteCSharp(swMgr, args)
             });
@@ -346,38 +346,72 @@ namespace SolidWorksMcpServer.Tools
                 }
             }
 
-            var scored = new List<Tuple<int, string>>();
+            var scored = new List<Tuple<int, int, int, string>>();
             HashSet<string> seenSigs = new HashSet<string>(StringComparer.Ordinal);
             foreach (string token in offendingTokens)
             {
                 string tokLower = token.ToLowerInvariant();
+                HashSet<string> tokWords = SplitIdentifierWords(token);
                 foreach (var c in candidates)
                 {
                     string mName = c.Item2.Name;
                     string mLower = mName.ToLowerInvariant();
                     int dist = LevenshteinDistance(tokLower, mLower);
+                    bool starts = mLower.StartsWith(tokLower, StringComparison.Ordinal);
                     bool substr = mLower.Contains(tokLower) || tokLower.Contains(mLower);
+                    int sharedWords = CountSharedWords(tokWords, SplitIdentifierWords(mName));
                     int maxDist = Math.Max(3, tokLower.Length / 2);
-                    if (!substr && dist > maxDist) continue;
+                    if (!starts && !substr && sharedWords < 2 && dist > maxDist) continue;
 
-                    int score = substr ? dist : dist + 2;
-                    if (string.Equals(c.Item1, "SwHelper", StringComparison.Ordinal) ||
-                        string.Equals(c.Item1, "SwSketchScope", StringComparison.Ordinal))
-                    {
-                        score = Math.Max(0, score - 2);
-                    }
+                    bool isHelperOwner =
+                        string.Equals(c.Item1, "SwHelper", StringComparison.Ordinal) ||
+                        string.Equals(c.Item1, "SwSketchScope", StringComparison.Ordinal);
+                    int ownerTier = isHelperOwner ? 0 : 1;
+                    int matchTier = starts ? 0 : (substr ? 1 : (sharedWords >= 2 ? 2 : 3));
+
                     string sig = SwHelperInspectorTool.FormatSignature(c.Item1, c.Item2);
                     string line = string.IsNullOrEmpty(c.Item3) ? sig : sig + " // " + c.Item3;
                     if (seenSigs.Add(sig))
-                        scored.Add(Tuple.Create(score, line));
+                        scored.Add(Tuple.Create(ownerTier, matchTier, dist, line));
                 }
             }
 
-            scored.Sort((a, b) => a.Item1.CompareTo(b.Item1));
+            scored.Sort((a, b) =>
+            {
+                int cmp = a.Item1.CompareTo(b.Item1);
+                if (cmp != 0) return cmp;
+                cmp = a.Item2.CompareTo(b.Item2);
+                if (cmp != 0) return cmp;
+                return a.Item3.CompareTo(b.Item3);
+            });
             for (int i = 0; i < scored.Count && i < 5; i++)
-                hints.Add("Did you mean: " + scored[i].Item2);
+                hints.Add("Did you mean: " + scored[i].Item4);
 
             return hints;
+        }
+
+        private static HashSet<string> SplitIdentifierWords(string ident)
+        {
+            HashSet<string> words = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (string.IsNullOrEmpty(ident)) return words;
+            foreach (Match m in Regex.Matches(ident, @"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+"))
+            {
+                string w = m.Value.ToLowerInvariant();
+                if (w.Length >= 2)
+                    words.Add(w);
+            }
+            return words;
+        }
+
+        private static int CountSharedWords(HashSet<string> a, HashSet<string> b)
+        {
+            if (a.Count == 0 || b.Count == 0) return 0;
+            int count = 0;
+            foreach (string w in a)
+            {
+                if (b.Contains(w)) count++;
+            }
+            return count;
         }
 
         private static int LevenshteinDistance(string a, string b)

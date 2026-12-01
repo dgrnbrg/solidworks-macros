@@ -251,20 +251,20 @@ namespace SolidWorksMcpServer.Tools
 
             Dictionary<string, object> buildPartProps = new Dictionary<string, object>
             {
-                { "reset_first", JsonHelper.Prop("boolean", "Clear user features/sketches before building.", false) },
-                { "units", JsonHelper.Prop("string", "Default units: mm, in, or m.") },
-                { "equations", JsonHelper.Prop("object", "Optional equations args applied before features.") },
-                { "features", JsonHelper.ArrayProp("object", "Ordered steps [{op:'ref_plane'|'sketch_2d'|'sketch_3d'|'extrude'|'revolve'|'hole_wizard'|'hole_preset'|'fillet'|'chamfer'|'shell'|'pattern'|'mirror'|'label'|'teardrop'|'crisscross_bridge'|'joinery', ...}].") },
-                { "auto_fully_define", JsonHelper.Prop("boolean", "Auto-fully-define 2D sketches.", true) },
-                { "keep_sketches_visible", JsonHelper.Prop("boolean", "Leave newly created sketches visible.", false) },
-                { "target_doc", JsonHelper.Prop("string", "Document title/path.") }
+                { "reset_first", JsonHelper.Prop("boolean", "Clear features first.", false) },
+                { "units", JsonHelper.Prop("string", "mm, in, or m.") },
+                { "equations", JsonHelper.Prop("object", "Pre-feature equations.") },
+                { "features", JsonHelper.ArrayProp("object", "Ordered feature steps (sketch_2d, extrude, hole_wizard, fillet, etc.).") },
+                { "auto_fully_define", JsonHelper.Prop("boolean", "Fully define sketches.", true) },
+                { "keep_sketches_visible", JsonHelper.Prop("boolean", "Keep sketches visible.", false) },
+                { "target_doc", JsonHelper.Prop("string", "Doc title/path.") }
             };
             PostEditPipeline.AddSchemaProperties(buildPartProps, defaultReturnSummary: true);
 
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_build_part_features",
-                Description = "Build or rebuild a parametric part in one Undo transaction with optional save_after, capture_quad, and summary.",
+                Description = "Build/rebuild parametric part in one Undo transaction.",
                 InputSchema = JsonHelper.Schema(buildPartProps, "features"),
                 Handler = args => HandleBuildPartFeatures(swMgr, catalog, args)
             });

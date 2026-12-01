@@ -1,0 +1,398 @@
+<?xml version="1.0"?>
+<doc>
+    <assembly>
+        <name>SolidWorksMcpServer</name>
+    </assembly>
+    <members>
+        <member name="T:SolidWorksMcpServer.Protocol.SchemaSanitizer">
+            <summary>
+            Post-processes tool input schemas for tools/list to strip redundant metadata
+            and collapse nullable wrappers.
+            </summary>
+        </member>
+        <member name="T:SolidWorksMcpServer.Core.PostEditPipeline">
+            <summary>
+            Shared post-edit pipeline for 1-call chains: optional summary diff, save_after, and capture_quad.
+            </summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Core.SwConnectionManager.MapPointToSketch2D(System.Double[],System.Double,System.Double,System.Double,System.Double@,System.Double@)">
+            <summary>
+            Projects a 3D model-space point (meters) into active 2D sketch coordinates (meters)
+            using cached ModelToSketchTransform.ArrayData math in pure C# (zero per-point COM calls).
+            </summary>
+        </member>
+        <member name="T:SolidWorksMcpServer.Core.SwSessionLockManager">
+            <summary>
+            Cross-process exclusive session lock for SOLIDWORKS.
+            Ensures only one AI agent (identified by agent_id / Conversation ID) may mutate or
+            query the shared SOLIDWORKS instance at a time, automatically clears orphaned/expired
+            locks on supervisor crashes or idle timeouts, and supports user-authorized force_claim /
+            force_unlock (including killing a hung --worker subprocess).
+            </summary>
+        </member>
+        <member name="T:SolidWorksMcpServer.Core.ThreeDExperienceEdgeLauncher">
+            <summary>
+            Automates 3DEXPERIENCE login (via saved Microsoft Edge credentials) and launches
+            "SOLIDWORKS Design" under My Favorite Apps using Windows UIAutomation.
+            </summary>
+        </member>
+        <member name="T:SolidWorksMcpServer.Core.AssemblyMateHealthAuditor">
+            <summary>
+            Fast, folder-safe SOLIDWORKS assembly mate health auditor.
+            Detects all RED (error) and YELLOW (warning) mates across top-level assemblies and
+            loaded resolved subassemblies, pinpoints dangling mate entities, and captures non-mate
+            rebuild errors via IModelDocExtension.GetWhatsWrong.
+            </summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Core.AssemblyMateHealthAuditor.BuildCompactSummary(SolidWorks.Interop.sldworks.IModelDoc2,System.Int32,System.Boolean)">
+            <summary>
+            Compact mate health summary automatically attached to assembly mutation/save tools.
+            By default runs a &lt;5ms top-level GetWhatsWrong check so intermediate edits do not
+            traverse hundreds of healthy subassembly mates; pass includeSubassemblies: true
+            for a full feature-tree + subassembly audit.
+            Returns null for non-assembly documents.
+            </summary>
+        </member>
+        <member name="T:SolidWorksMcpServer.Core.McpSupervisorHost">
+            <summary>
+            Isolates SOLIDWORKS COM / Roslyn execution in a supervised --worker child process.
+            Metadata requests (initialize, ping, tools/list, notifications) run in-process (&lt;1ms)
+            with zero COM involvement. If a COM or native fault kills the worker process, the
+            supervisor logs the crash to %APPDATA%\SolidWorksMcpServer\crash_journal.jsonl,
+            returns a structured error to the MCP client, and auto-respawns a fresh worker on the
+            next tool call without dropping the MCP stdio connection.
+            </summary>
+        </member>
+        <member name="T:SolidWorksMcpServer.Core.RoslynDiskCache">
+            <summary>
+            Persistent disk cache for Roslyn-compiled DynamicCSharpTool assemblies (.dll + .pdb)
+            under %LOCALAPPDATA%\sw-mcp\roslyn-cache\, keyed by SHA256(SwHelper_MVID + wrappedSource).
+            Also provides /shared VBCSCompiler invocation and background reference pre-warming.
+            </summary>
+        </member>
+        <member name="T:SolidWorksMcpServer.Core.TrampolineBridge">
+            <summary>
+            Layer B bridge: dispatches compiled DynamicCSharpTool payloads into the
+            SwMcpTrampolineAddin running in-process on SOLIDWORKS's STA UI thread,
+            falling back gracefully to Layer A (out-of-process COM) when unloaded.
+            </summary>
+        </member>
+        <member name="T:SolidWorksMcpServer.Tools.SwHelper">
+            <summary>
+            Built-in helper utilities exposed directly inside sw_execute_csharp scripts (and internal tools).
+            Prevents common SOLIDWORKS COM traps (swUserDecision, EditDelete, ForceRebuild3 loops, raw PlaneParams normals).
+            </summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.SuppressDimensionInputPopup(SolidWorks.Interop.sldworks.ISldWorks)">
+            <summary>Disables the interactive dimension-value input popup on sketch dimension creation.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.InsertSketchSafe(SolidWorks.Interop.sldworks.ISketchManager,System.Boolean)">
+            <summary>
+            Opens or closes a 2D sketch safely without leaving stale Plane / RefGeom selections
+            (uoSelRefGeom_c) active when SOLIDWORKS enters idle CommandManager ribbon updates,
+            and exits cleanly with AddToDB = false and ClearSelection2(true) prior to close so
+            the newly closed sketch remains selected for an immediate FeatureExtrusion3 / FeatureCut4.
+            </summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.DeleteSelectionSafe(SolidWorks.Interop.sldworks.IModelDocExtension,System.Int32)">
+            <summary>
+            Deletes the current selection via DeleteSelection2, clears any lingering selection cache entry,
+            and records that an intermediate EditRebuild3() is required before the next InsertSketch(true)
+            so deleted reference planes/sketches (uoSelRefGeom_c) never remain stale in uiModelDoc_c::conditionalBlockCmd.
+            </summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.BatchDeleteFeatures(SolidWorks.Interop.sldworks.IModelDoc2,System.Collections.Generic.IEnumerable{System.String},System.Boolean,System.Boolean)">
+            <summary>
+            Selects and deletes named features (and optionally their absorbed ProfileFeature / 3DProfileFeature sketches),
+            ensures FeatureManager.EnableFeatureTree = true, and flushes EditRebuild3() when rebuild = true.
+            </summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.CreateCornerRectangleSafe(SolidWorks.Interop.sldworks.ISketchManager,System.Double,System.Double,System.Double,System.Double,System.Double,System.Double)">
+            <summary>
+            Draws a closed 4-line corner rectangle directly via ISketchManager.CreateLine with AddToDB = true,
+            bypassing SOLIDWORKS's interactive UI CreateCornerRectangle macro (which clears active selection,
+            toggles user preferences, and triggers uoSelRefGeom_c::getRefGeom crashes when corners coincide
+            with existing 3D model vertices).
+            </summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.CreateCenterRectangleSafe(SolidWorks.Interop.sldworks.ISketchManager,System.Double,System.Double,System.Double,System.Double,System.Double,System.Double)">
+            <summary>
+            Draws a closed 4-line center rectangle directly via CreateCornerRectangleSafe (AddToDB = true),
+            avoiding interactive CreateCenterRectangle UI selection/preference mutations.
+            </summary>
+        </member>
+        <member name="T:SolidWorksMcpServer.Tools.SwHelper.SketchPoint2D">
+            <summary>2D sketch coordinate pair in meters (u, v).</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.ProjectModelToSketch2D(System.Double[],System.Double,System.Double,System.Double)">
+            <summary>Projects a 3D model point (meters) into active 2D sketch (u, v) coordinates (meters) using raw transform array data.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.ProjectModelToSketch2D(SolidWorks.Interop.sldworks.IMathTransform,System.Double,System.Double,System.Double)">
+            <summary>Projects a 3D model point (meters) into active 2D sketch (u, v) coordinates (meters) using an IMathTransform.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.ProjectModelMmToSketch2D(System.Double[],System.Double,System.Double,System.Double)">
+            <summary>Projects a 3D model point (mm) into active 2D sketch (u, v) coordinates (meters) using raw transform array data.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.ProjectModelMmToSketch2D(SolidWorks.Interop.sldworks.IMathTransform,System.Double,System.Double,System.Double)">
+            <summary>Projects a 3D model point (mm) into active 2D sketch (u, v) coordinates (meters) using an IMathTransform.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.Activate(System.String)">
+            <summary>Safely activates an open SOLIDWORKS document by title or file path without swUserDecision modal prompts.</summary>
+        </member>
+        <member name="T:SolidWorksMcpServer.Tools.SwHelper.UiUpdateScope">
+            <summary>
+            Temporarily suppresses OpenGL viewport repaints (EnableGraphicsUpdate = false) and,
+            on assemblies (IAssemblyDoc) only, FeatureManager tree updates (EnableFeatureTree = false)
+            to speed up bulk assembly edits and prevent SWCEFComWrapper (libcef) UI notification
+            storms in SOLIDWORKS 2026 while keeping part FeatureManager nodes synchronized before
+            InsertSketch. Also masks CommandManager / DockBar visibility via Win32 WS_VISIBLE.
+            Always wrap in a using block and dispose before calling EditRebuild3().
+            </summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.SuppressUiUpdates(SolidWorks.Interop.sldworks.IModelDoc2,System.Boolean)">
+            <summary>Suppresses viewport graphics updates (all docs) and FeatureManager tree updates when safe; dispose before EditRebuild3().</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.BatchDeleteComponents(SolidWorks.Interop.sldworks.IModelDoc2,System.Collections.Generic.IEnumerable{System.String},System.Boolean)">
+            <summary>
+            Selects all matching components with append=true and deletes them in ONE
+            DeleteSelection2(0) call inside SuppressUiUpdates (avoids per-item rebuild/repaint storms).
+            </summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.BatchDeleteMates(SolidWorks.Interop.sldworks.IModelDoc2,System.Collections.Generic.IEnumerable{System.String},System.Boolean)">
+            <summary>
+            Folder-safe batch deletion of named mates in ONE DeleteSelection2(0) call inside SuppressUiUpdates.
+            </summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.BatchDeleteMatesForComponents(SolidWorks.Interop.sldworks.IModelDoc2,System.Collections.Generic.IEnumerable{System.String},System.Boolean,System.Boolean)">
+            <summary>
+            Folder-safe batch deletion of all mates referencing any of the specified components
+            in ONE DeleteSelection2(0) call inside SuppressUiUpdates.
+            </summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.GetVisibleSketchNames(SolidWorks.Interop.sldworks.IModelDoc2)">
+            <summary>
+            Returns the names of all currently visible 2D/3D sketches (including absorbed sub-feature sketches)
+            so callers can preserve pre-existing sketch visibility while hiding newly created sketches.
+            </summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.HideSketches(SolidWorks.Interop.sldworks.IModelDoc2,System.Collections.Generic.IEnumerable{System.String},System.Collections.Generic.ISet{System.String})">
+            <summary>
+            Hides specified 2D/3D sketches (or all currently visible sketches when sketchNames is null)
+            using BlankSketch(), optionally preserving any names in preserveVisibleNames.
+            </summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.MinimizeCefUiNoise(SolidWorks.Interop.sldworks.ISldWorks,System.Boolean)">
+            <summary>
+            Unpins the SOLIDWORKS Task Pane and optionally unloads the CEF-heavy AURA add-in
+            (SldAuraEx.dll) at runtime to reduce SWCEFComWrapper background message traffic.
+            </summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.Activate(SolidWorks.Interop.sldworks.ISldWorks,System.String)">
+            <summary>Safely activates an open SOLIDWORKS document by title or file path using the given ISldWorks instance.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.MakeOffsetPlane(SolidWorks.Interop.sldworks.IModelDoc2,System.String,System.Double,System.String)">
+            <summary>Creates a reference plane offset by signedOffsetMeters (meters) from basePlane and blanks it.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.FindPlanarFace(SolidWorks.Interop.sldworks.IComponent2,System.Double[],System.Double[],System.Double,System.Double)">
+            <summary>Finds a planar face entity in a part or assembly component matching normal and position criteria (meters).</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.FindPartPlanarFace(SolidWorks.Interop.sldworks.IPartDoc,System.Double[],System.Double[],System.Double,System.Double)">
+            <summary>Finds a planar face in a part document matching normal and position criteria (meters).</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.IsPlanarSolidFaceSelected(SolidWorks.Interop.sldworks.IModelDoc2)">
+            <summary>Returns true if a planar solid face is currently selected in the document.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.TryResolvePlanarSolidFaceForHole(SolidWorks.Interop.sldworks.IModelDoc2,System.String,System.Double[],System.Boolean)">
+            <summary>Resolves a planar solid face from a token or active selection for Hole Wizard placement.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.FindCylindricalFace(SolidWorks.Interop.sldworks.IComponent2,System.Double[],System.Double[],System.Double,System.Double)">
+            <summary>Finds a cylindrical face entity matching axis, radius (meters), and position criteria (meters).</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.MoveComponentsToFolder(SolidWorks.Interop.sldworks.IAssemblyDoc,System.Collections.Generic.IEnumerable{SolidWorks.Interop.sldworks.IComponent2},System.String)">
+            <summary>Moves components into a named FeatureManager folder in an assembly.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.MoveComponentsToFolder(SolidWorks.Interop.sldworks.IAssemblyDoc,System.Collections.Generic.IEnumerable{System.String},System.String)">
+            <summary>Moves named components into a named FeatureManager folder in an assembly.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.MoveComponentsToFolder(SolidWorks.Interop.sldworks.IAssemblyDoc,System.Object[],System.String)">
+            <summary>Moves a raw object array of components into a named FeatureManager folder in an assembly.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.MateByPrincipalPlanes(SolidWorks.Interop.sldworks.IAssemblyDoc,SolidWorks.Interop.sldworks.IComponent2,SolidWorks.Interop.sldworks.IComponent2,SolidWorks.Interop.sldworks.IMathTransform)">
+            <summary>Mates two components by aligning their principal planes with optional offsets (meters).</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.TopComponents(SolidWorks.Interop.sldworks.IAssemblyDoc,System.String,System.Boolean)">
+            <summary>Returns the top-level components in an assembly (optionally filtering out suppressed ones).</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.MakeTransform(System.Double[],System.Double[],System.Double[],System.Double[])">
+            <summary>Creates a translation MathTransform in meters (x, y, z).</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.MakeTransform(SolidWorks.Interop.sldworks.ISldWorks,System.Double[],System.Double[],System.Double[],System.Double[])">
+            <summary>Creates a translation MathTransform in meters (x, y, z).</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.MateEntities(SolidWorks.Interop.sldworks.IAssemblyDoc,SolidWorks.Interop.sldworks.IEntity,SolidWorks.Interop.sldworks.IEntity,System.Int32,System.Int32,System.Double,System.Double,System.Boolean,System.Boolean)">
+            <summary>Creates an assembly mate between two entity objects with optional distance/angle (meters/radians).</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.CreateSlot2D(SolidWorks.Interop.sldworks.ISketchManager,System.Double,System.Double,System.Double,System.Double,System.Double,System.Boolean,System.Boolean)">
+            <summary>
+            Safely draws a closed 2D straight slot using 2 lines and 2 3-point arcs (or a circle when
+            center-to-center distance collapses to zero). Avoids ISketchManager.CreateSketchSlot, which
+            hard-crashes SOLIDWORKS 2026 (0x800706BE) whenever center-to-center length is less than slot width.
+            </summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.GetConstrainedStatusLabel(System.Int32)">
+            <summary>Converts a swConstrainedStatus_e integer code into a readable status label.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.FullyDefineActiveSketch(SolidWorks.Interop.sldworks.IModelDoc2,System.Boolean,System.Boolean,System.Boolean)">
+            <summary>
+            Automatically runs SOLIDWORKS FullyDefineSketch on the active 2D sketch (anchored to Origin),
+            disabling AddToDB while solving and optionally applying sgFIXED as a last resort for
+            non-analytic entities (splines/text) so no unintended (-) under-defined flags remain.
+            </summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.SelectSketchObject(SolidWorks.Interop.sldworks.IModelDoc2,System.Object,System.Boolean,System.Int32)">
+            <summary>Selects a sketch segment, sketch point, or named entity in the active sketch.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.NormalizeSketchRelationName(System.String)">
+            <summary>Normalizes a sketch relation alias (e.g. horizontal, coincident, tangent) to its SOLIDWORKS sg* name.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.AddSketchDimension(SolidWorks.Interop.sldworks.IModelDoc2,System.Object,System.Object,System.String,System.Nullable{System.Double},System.String,System.String,System.Double,System.Double)">
+            <summary>Adds a sketch dimension (value in meters or radians; optional equation expression) and returns its Dim@Sketch ref.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.UpsertDimensionEquation(SolidWorks.Interop.sldworks.IModelDoc2,System.String,System.String)">
+            <summary>Creates or updates a SOLIDWORKS dimension equation ("Dim@Sketch" = expr) and evaluates equations.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.EditHoleWizardLocations(SolidWorks.Interop.sldworks.IModelDoc2,SolidWorks.Interop.sldworks.IFeature,System.Action{SolidWorks.Interop.sldworks.ISketch,System.Collections.Generic.IList{SolidWorks.Interop.sldworks.ISketchPoint}},System.Boolean)">
+            <summary>
+            Opens Sub-Sketch 1 (the Hole Wizard location point sketch) of an existing Hole Wizard feature,
+            invokes optional configuration callback on its user ISketchPoints, auto-constrains remaining DOFs,
+            closes the sketch, and rebuilds.
+            </summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.BeginEditPartInAssembly(SolidWorks.Interop.sldworks.IAssemblyDoc,System.String,System.String,System.String)">
+            <summary>Enters in-context Edit Part mode for a component in an assembly.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.AddInContextRelation(SolidWorks.Interop.sldworks.IModelDoc2,System.Object,System.Object,System.String,System.Boolean)">
+            <summary>Adds an in-context sketch relation between a sketch entity and an external assembly entity.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.ConvertEntitiesInContext(SolidWorks.Interop.sldworks.IModelDoc2,System.Collections.Generic.IList{System.Object},System.Double,System.Boolean,System.Boolean,System.Boolean)">
+            <summary>Projects external assembly edges/entities into the active in-context sketch via SketchUseEdge2.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.EndEditPartInAssembly(SolidWorks.Interop.sldworks.IAssemblyDoc,System.Boolean)">
+            <summary>Exits in-context Edit Part mode in an assembly, optionally fully defining the active sketch first.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.BuildSketchHealthSummary(SolidWorks.Interop.sldworks.IModelDoc2)">
+            <summary>Builds a diagnostic summary of sketch constraint status, under-defined segments, and relation counts.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.SaveSilent(SolidWorks.Interop.sldworks.IModelDoc2)">
+            <summary>Saves the document silently using swSaveAsOptions_Silent.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.Select(SolidWorks.Interop.sldworks.IModelDoc2,System.String,System.String,System.Boolean,System.Int32)">
+            <summary>Selects a named feature, plane, face/edge token, or entity by optional type.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.SelectRay(SolidWorks.Interop.sldworks.IModelDoc2,System.Double,System.Double,System.Double,System.Double,System.Double,System.Double,System.Double,System.Int32,System.Boolean,System.Int32)">
+            <summary>Selects an entity by firing a ray from (xM, yM, zM) (meters) along (dx, dy, dz) with hit radiusM (meters).</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.SelectRayMm(SolidWorks.Interop.sldworks.IModelDoc2,System.Double,System.Double,System.Double,System.Double,System.Double,System.Double,System.Double,System.Int32,System.Boolean,System.Int32)">
+            <summary>Selects an entity by firing a ray from (xMm, yMm, zMm) (mm) along (dx, dy, dz) with hit radiusMm (mm).</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.ClearSelection(SolidWorks.Interop.sldworks.IModelDoc2,System.Boolean)">
+            <summary>Clears the active selection list in the document.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.SketchOn(SolidWorks.Interop.sldworks.IModelDoc2,System.String,System.Action{SolidWorksMcpServer.Tools.SwSketchScope},System.Boolean,System.String)">
+            <summary>Opens a 2D sketch on planeOrFace, runs build(SwSketchScope), optionally auto-fully-defines, and closes the sketch.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.MakeOffsetPlaneMm(SolidWorks.Interop.sldworks.IModelDoc2,System.String,System.Double,System.String)">
+            <summary>Creates a reference plane offset by signedOffsetMm (mm) from basePlane and blanks it.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.MakeOffsetPlaneIn(SolidWorks.Interop.sldworks.IModelDoc2,System.String,System.Double,System.String)">
+            <summary>Creates a reference plane offset by signedOffsetIn (inches) from basePlane and blanks it.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.ExtrudeBossM(SolidWorks.Interop.sldworks.IModelDoc2,System.String,System.Double,System.String,System.Boolean,System.Boolean,System.String)">
+            <summary>Extrudes a boss feature from sketchName by depthM (meters) with Blind/ThroughAll/ThroughAllBoth/MidPlane end condition.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.ExtrudeBossMm(SolidWorks.Interop.sldworks.IModelDoc2,System.String,System.Double,System.String,System.Boolean,System.Boolean,System.String)">
+            <summary>Extrudes a boss feature from sketchName by depthMm (mm) with Blind/ThroughAll/ThroughAllBoth/MidPlane end condition.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.ExtrudeBossIn(SolidWorks.Interop.sldworks.IModelDoc2,System.String,System.Double,System.String,System.Boolean,System.Boolean,System.String)">
+            <summary>Extrudes a boss feature from sketchName by depthIn (inches) with Blind/ThroughAll/ThroughAllBoth/MidPlane end condition.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.ExtrudeCutM(SolidWorks.Interop.sldworks.IModelDoc2,System.String,System.Double,System.String,System.Boolean,System.String)">
+            <summary>Extrudes a cut feature from sketchName by depthM (meters) with Blind/ThroughAll/ThroughAllBoth/MidPlane end condition.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.ExtrudeCutMm(SolidWorks.Interop.sldworks.IModelDoc2,System.String,System.Double,System.String,System.Boolean,System.String)">
+            <summary>Extrudes a cut feature from sketchName by depthMm (mm) with Blind/ThroughAll/ThroughAllBoth/MidPlane end condition.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.ExtrudeCutIn(SolidWorks.Interop.sldworks.IModelDoc2,System.String,System.Double,System.String,System.Boolean,System.String)">
+            <summary>Extrudes a cut feature from sketchName by depthIn (inches) with Blind/ThroughAll/ThroughAllBoth/MidPlane end condition.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.FilletMm(SolidWorks.Interop.sldworks.IModelDoc2,System.Collections.Generic.IEnumerable{System.String},System.Double,System.Boolean,System.String)">
+            <summary>Creates a constant-radius fillet of radiusMm (mm) on the given edge/face tokens (or current selection if null).</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.FilletIn(SolidWorks.Interop.sldworks.IModelDoc2,System.Collections.Generic.IEnumerable{System.String},System.Double,System.Boolean,System.String)">
+            <summary>Creates a constant-radius fillet of radiusIn (inches) on the given edge/face tokens (or current selection if null).</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.ChamferMm(SolidWorks.Interop.sldworks.IModelDoc2,System.Collections.Generic.IEnumerable{System.String},System.Double,System.Double,System.Boolean,System.String)">
+            <summary>Creates an angle-distance chamfer of distanceMm (mm) and angleDeg (degrees) on the given edge/face tokens.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.ChamferIn(SolidWorks.Interop.sldworks.IModelDoc2,System.Collections.Generic.IEnumerable{System.String},System.Double,System.Double,System.Boolean,System.String)">
+            <summary>Creates an angle-distance chamfer of distanceIn (inches) and angleDeg (degrees) on the given edge/face tokens.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.SetParam(SolidWorks.Interop.sldworks.IModelDoc2,System.String,System.String)">
+            <summary>Sets a SOLIDWORKS dimension equation or global variable ("name" = expr) using SOLIDWORKS equation syntax.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.SetParamMm(SolidWorks.Interop.sldworks.IModelDoc2,System.String,System.Double)">
+            <summary>Sets a SOLIDWORKS dimension parameter (e.g. "D1@Sketch1") to valueMm (mm).</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.SetParamIn(SolidWorks.Interop.sldworks.IModelDoc2,System.String,System.Double)">
+            <summary>Sets a SOLIDWORKS dimension parameter (e.g. "D1@Sketch1") to valueIn (inches).</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.GetParam(SolidWorks.Interop.sldworks.IModelDoc2,System.String)">
+            <summary>Gets a SOLIDWORKS dimension parameter system value (meters or radians), or null if not found.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.GetParamMm(SolidWorks.Interop.sldworks.IModelDoc2,System.String)">
+            <summary>Gets a SOLIDWORKS dimension parameter value in millimeters (mm), or null if not found.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.Rebuild(SolidWorks.Interop.sldworks.IModelDoc2,System.Boolean)">
+            <summary>Rebuilds the document using EditRebuild3() (or ForceRebuild3(false) when force = true).</summary>
+        </member>
+        <member name="T:SolidWorksMcpServer.Tools.SwSketchScope">
+            <summary>Fluent 2D sketch drawing scope with explicit mm/in/m units inside an active SOLIDWORKS sketch.</summary>
+        </member>
+        <member name="P:SolidWorksMcpServer.Tools.SwSketchScope.Doc">
+            <summary>The owning SOLIDWORKS document.</summary>
+        </member>
+        <member name="P:SolidWorksMcpServer.Tools.SwSketchScope.SketchManager">
+            <summary>The active ISketchManager.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwSketchScope.LineMm(System.Double,System.Double,System.Double,System.Double,System.Boolean)">
+            <summary>Draws a 2D sketch line from (x1Mm, y1Mm) to (x2Mm, y2Mm) in millimeters.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwSketchScope.LineIn(System.Double,System.Double,System.Double,System.Double,System.Boolean)">
+            <summary>Draws a 2D sketch line from (x1In, y1In) to (x2In, y2In) in inches.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwSketchScope.LineM(System.Double,System.Double,System.Double,System.Double,System.Boolean)">
+            <summary>Draws a 2D sketch line from (x1M, y1M) to (x2M, y2M) in meters.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwSketchScope.PolylineMm(System.Double[],System.Boolean,System.Boolean)">
+            <summary>Draws a 2D polyline from flat [x0, y0, x1, y1, ...] coordinates in millimeters.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwSketchScope.RectCenterMm(System.Double,System.Double,System.Double,System.Double)">
+            <summary>Draws a center rectangle centered at (cxMm, cyMm) with widthMm x heightMm in millimeters.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwSketchScope.RectCornerMm(System.Double,System.Double,System.Double,System.Double)">
+            <summary>Draws a corner rectangle from (x1Mm, y1Mm) to (x2Mm, y2Mm) in millimeters.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwSketchScope.CircleMm(System.Double,System.Double,System.Double,System.Boolean)">
+            <summary>Draws a circle centered at (cxMm, cyMm) with diameterMm in millimeters.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwSketchScope.Arc3PtMm(System.Double,System.Double,System.Double,System.Double,System.Double,System.Double,System.Boolean)">
+            <summary>Draws a 3-point arc from (x1Mm, y1Mm) to (x2Mm, y2Mm) passing through (xmMm, ymMm) in millimeters.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwSketchScope.SlotMm(System.Double,System.Double,System.Double,System.Double,System.Double,System.Boolean,System.Boolean)">
+            <summary>Draws a safe 2D slot between (x1Mm, y1Mm) and (x2Mm, y2Mm) with widthMm in millimeters.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwSketchScope.Dim(System.Object,System.Object,System.String,System.Nullable{System.Double},System.String,System.String)">
+            <summary>Adds a sketch dimension (valueMm in mm, or degrees if angular) and returns its Dim@Sketch ref.</summary>
+        </member>
+    </members>
+</doc>

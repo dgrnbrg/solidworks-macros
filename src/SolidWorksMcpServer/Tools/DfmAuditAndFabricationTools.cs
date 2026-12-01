@@ -18,15 +18,15 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_audit_dfm",
-                Description = "Audit geometry against shop_profile.json & sendcutsend_catalog.json for 3D printing, CNC carving, SendCutSend sheet metal, or woodworking.",
+                Description = "Audit geometry against shop DFM rules.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "process", JsonHelper.Prop("string", "Manufacturing process.", "3d_printing", new[] { "3d_printing", "cnc_carving", "sheet_metal_sendcutsend", "woodworking" }) },
+                    { "process", JsonHelper.Prop("string", "Process.", "3d_printing", new[] { "3d_printing", "cnc_carving", "sheet_metal_sendcutsend", "woodworking" }) },
                     { "material", JsonHelper.Prop("string", "Material key.") },
-                    { "thickness_in", JsonHelper.Prop("number", "Sheet thickness (in).") },
-                    { "build_direction", JsonHelper.ArrayProp("number", "Print bed normal [x,y,z].") },
-                    { "min_web_thickness_mm", JsonHelper.Prop("number", "Min web thickness (mm).", 1.2) },
-                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") }
+                    { "thickness_in", JsonHelper.Prop("number", "Thickness (in).") },
+                    { "build_direction", JsonHelper.ArrayProp("number", "Bed normal [x,y,z].") },
+                    { "min_web_thickness_mm", JsonHelper.Prop("number", "Min web (mm).", 1.2) },
+                    { "target_doc", JsonHelper.Prop("string", "Doc title/path.") }
                 }, "process"),
                 Handler = args => HandleAuditDfm(swMgr, catalog, args)
             });

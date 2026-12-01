@@ -15,12 +15,12 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_inspect_model_summary",
-                Description = "Return 3D bounding box, bodies/components, mass properties (parts default true, assemblies default false), and units.",
+                Description = "Return bounding box, bodies/components, mass props, and units.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") },
-                    { "units", JsonHelper.Prop("string", "Units: mm, in, or m.") },
-                    { "include_mass_properties", JsonHelper.Prop("boolean", "Compute IMassProperty2 metrics (parts default true, assemblies default false).") }
+                    { "target_doc", JsonHelper.Prop("string", "Doc title/path.") },
+                    { "units", JsonHelper.Prop("string", "mm, in, or m.") },
+                    { "include_mass_properties", JsonHelper.Prop("boolean", "Compute mass props.") }
                 }),
                 Handler = args => HandleModelSummary(swMgr, args)
             });
@@ -77,18 +77,18 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_measure_clearance",
-                Description = "Run subset assembly interference detection (requires include_components) or measure min distance between entity_a and entity_b.",
+                Description = "Check subset interference or min distance between entity_a and entity_b.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") },
-                    { "entity_a", JsonHelper.Prop("string", "First entity selector for ClosestDistance.") },
-                    { "entity_b", JsonHelper.Prop("string", "Second entity selector for ClosestDistance.") },
-                    { "include_components", JsonHelper.ArrayProp("string", "Subset of 2-40 component names/paths/patterns for interference check.") },
+                    { "target_doc", JsonHelper.Prop("string", "Doc title/path.") },
+                    { "entity_a", JsonHelper.Prop("string", "First entity selector.") },
+                    { "entity_b", JsonHelper.Prop("string", "Second entity selector.") },
+                    { "include_components", JsonHelper.ArrayProp("string", "2-40 component names/patterns.") },
                     { "ignore_pairs", JsonHelper.ArrayProp("object", "Pairs [{component_a, component_b}] to ignore.") },
-                    { "units", JsonHelper.Prop("string", "Units: mm or in.") },
-                    { "exclude_expected_thread_engagements", JsonHelper.Prop("boolean", "Filter out expected thread overlaps.", false) },
-                    { "exclude_same_subassembly_pairs", JsonHelper.Prop("boolean", "Skip pairs within the same subassembly.", true) },
-                    { "group_by_pair", JsonHelper.Prop("boolean", "Group interferences by component pair.", true) }
+                    { "units", JsonHelper.Prop("string", "mm or in.") },
+                    { "exclude_expected_thread_engagements", JsonHelper.Prop("boolean", "Ignore thread overlaps.", false) },
+                    { "exclude_same_subassembly_pairs", JsonHelper.Prop("boolean", "Skip same-subassembly pairs.", true) },
+                    { "group_by_pair", JsonHelper.Prop("boolean", "Group by pair.", true) }
                 }),
                 Handler = args => HandleMeasureClearance(swMgr, args)
             });

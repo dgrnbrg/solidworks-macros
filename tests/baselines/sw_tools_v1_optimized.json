@@ -2,13 +2,13 @@
   "tools": [
     {
       "name": "sw_connect_status",
-      "description": "Inspect SOLIDWORKS connection/open documents, launch/restart via 3DEXPERIENCE in Edge, or manage the multi-agent session lock (status/claim/release/heartbeat/force_claim/force_unlock).",
+      "description": "Check SOLIDWORKS status/open docs, launch/restart via 3DEXPERIENCE, or manage session lock.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "lock_action": {
             "type": "string",
-            "description": "Session lock action.",
+            "description": "Lock action.",
             "default": "status",
             "enum": [
               "status",
@@ -21,50 +21,50 @@
           },
           "agent_id": {
             "type": "string",
-            "description": "Optional agent/conversation ID for the session lock."
+            "description": "Agent ID."
           },
           "task": {
             "type": "string",
-            "description": "Brief task summary shown on lock status."
+            "description": "Task summary."
           },
           "lease_ttl_seconds": {
             "type": "integer",
-            "description": "Idle lock timeout in seconds.",
+            "description": "Lock TTL (s).",
             "default": 900
           },
           "abort_running_worker": {
             "type": "boolean",
-            "description": "Terminate active worker PID on force_claim/force_unlock.",
+            "description": "Kill active worker on force.",
             "default": true
           },
           "launch_if_closed": {
             "type": "boolean",
-            "description": "Launch SOLIDWORKS via 3DEXPERIENCE in Edge if closed.",
+            "description": "Launch via 3DEXPERIENCE if closed.",
             "default": false
           },
           "restart_if_running": {
             "type": "boolean",
-            "description": "Restart SOLIDWORKS via 3DEXPERIENCE in Edge.",
+            "description": "Restart via 3DEXPERIENCE.",
             "default": false
           },
           "force_restart": {
             "type": "boolean",
-            "description": "Force restart even with unsaved changes.",
+            "description": "Ignore unsaved changes.",
             "default": false
           },
           "wait_timeout_seconds": {
             "type": "integer",
-            "description": "Max seconds to wait for COM registration.",
+            "description": "COM wait timeout (s).",
             "default": 90
           },
           "minimize_cef_ui": {
             "type": "boolean",
-            "description": "Unpin Task Pane and unload AURA add-in.",
+            "description": "Unpin Task Pane & unload AURA.",
             "default": false
           },
           "include_all_loaded_docs": {
             "type": "boolean",
-            "description": "Include hidden/referenced component docs in open_documents.",
+            "description": "Include hidden docs.",
             "default": false
           }
         }
@@ -72,17 +72,17 @@
     },
     {
       "name": "sw_open_or_import_document",
-      "description": "Open a SOLIDWORKS file (.SLDPRT, .SLDASM, .SLDDRW) or import neutral CAD (.STEP, .STP, .IGES, .X_T), optionally enforcing MMGS or IPS units.",
+      "description": "Open SOLIDWORKS file or import neutral CAD (STEP/IGES/X_T).",
       "inputSchema": {
         "type": "object",
         "properties": {
           "file_path": {
             "type": "string",
-            "description": "Absolute path to the CAD file."
+            "description": "Absolute CAD path."
           },
           "unit_override": {
             "type": "string",
-            "description": "Optional unit system override: MMGS or IPS."
+            "description": "MMGS or IPS."
           }
         },
         "required": [
@@ -92,13 +92,13 @@
     },
     {
       "name": "sw_create_document",
-      "description": "Create a new SOLIDWORKS part, assembly, or drawing and enforce domain-appropriate units (MMGS for 3D printing/Gridfinity/KiCad; IPS for woodworking/CNC/electrical/SendCutSend).",
+      "description": "Create new part/assembly/drawing with domain units (MMGS or IPS).",
       "inputSchema": {
         "type": "object",
         "properties": {
           "doc_type": {
             "type": "string",
-            "description": "Document type: part, assembly, or drawing.",
+            "description": "Document type.",
             "default": "part",
             "enum": [
               "part",
@@ -108,7 +108,7 @@
           },
           "domain": {
             "type": "string",
-            "description": "Shop domain determining unit system.",
+            "description": "Shop domain.",
             "default": "3d_printing",
             "enum": [
               "3d_printing",
@@ -122,54 +122,54 @@
           },
           "save_path": {
             "type": "string",
-            "description": "Optional file path to save immediately."
+            "description": "Save path."
           },
           "template_path": {
             "type": "string",
-            "description": "Optional custom .PRTDOT/.ASMDOT/.DRWDOT template path."
+            "description": "Custom template path."
           }
         }
       }
     },
     {
       "name": "sw_save_document",
-      "description": "Save the active (or specified) SOLIDWORKS document(s), optionally saving only dirty referenced sub-components via GetSaveFlag() instead of re-saving clean subassembly trees. When saving a Drawing (.SLDDRW), automatically exports/updates its multi-sheet .PDF by default (export_pdf=true).",
+      "description": "Save document(s) and auto-export .PDF for drawings.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "target_doc": {
             "type": "string",
-            "description": "Optional document title/path; defaults to active document."
+            "description": "Document title/path."
           },
           "target_docs": {
             "type": "array",
-            "description": "Batch mode: optional list of open document titles/paths to save in one call.",
+            "description": "Batch doc titles/paths.",
             "items": {
               "type": "string"
             }
           },
           "save_path": {
             "type": "string",
-            "description": "Optional SaveAs path (single-document mode)."
+            "description": "SaveAs path."
           },
           "save_all_components": {
             "type": "boolean",
-            "description": "Save dirty referenced assembly components (checks GetSaveFlag() to skip clean components).",
+            "description": "Save dirty sub-components.",
             "default": false
           },
           "check_mate_health": {
             "type": "boolean",
-            "description": "Attach fast top-level mate_health summary (<5ms) on assembly saves.",
+            "description": "Attach mate_health.",
             "default": true
           },
           "export_pdf": {
             "type": "boolean",
-            "description": "When saving a Drawing (.SLDDRW), automatically export/update the multi-sheet .PDF alongside it (set false only if pausing for clarifying questions before immediate further edits).",
+            "description": "Auto-export drawing PDF.",
             "default": true
           },
           "export_pdf_path": {
             "type": "string",
-            "description": "Optional custom .PDF output path when saving a Drawing (.SLDDRW)."
+            "description": "Custom PDF path."
           }
         }
       }
@@ -244,21 +244,21 @@
     },
     {
       "name": "sw_inspect_model_summary",
-      "description": "Return 3D bounding box, bodies/components, mass properties (parts default true, assemblies default false), and units.",
+      "description": "Return bounding box, bodies/components, mass props, and units.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "target_doc": {
             "type": "string",
-            "description": "Document title/path."
+            "description": "Doc title/path."
           },
           "units": {
             "type": "string",
-            "description": "Units: mm, in, or m."
+            "description": "mm, in, or m."
           },
           "include_mass_properties": {
             "type": "boolean",
-            "description": "Compute IMassProperty2 metrics (parts default true, assemblies default false)."
+            "description": "Compute mass props."
           }
         }
       }
@@ -389,25 +389,25 @@
     },
     {
       "name": "sw_measure_clearance",
-      "description": "Run subset assembly interference detection (requires include_components) or measure min distance between entity_a and entity_b.",
+      "description": "Check subset interference or min distance between entity_a and entity_b.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "target_doc": {
             "type": "string",
-            "description": "Document title/path."
+            "description": "Doc title/path."
           },
           "entity_a": {
             "type": "string",
-            "description": "First entity selector for ClosestDistance."
+            "description": "First entity selector."
           },
           "entity_b": {
             "type": "string",
-            "description": "Second entity selector for ClosestDistance."
+            "description": "Second entity selector."
           },
           "include_components": {
             "type": "array",
-            "description": "Subset of 2-40 component names/paths/patterns for interference check.",
+            "description": "2-40 component names/patterns.",
             "items": {
               "type": "string"
             }
@@ -421,21 +421,21 @@
           },
           "units": {
             "type": "string",
-            "description": "Units: mm or in."
+            "description": "mm or in."
           },
           "exclude_expected_thread_engagements": {
             "type": "boolean",
-            "description": "Filter out expected thread overlaps.",
+            "description": "Ignore thread overlaps.",
             "default": false
           },
           "exclude_same_subassembly_pairs": {
             "type": "boolean",
-            "description": "Skip pairs within the same subassembly.",
+            "description": "Skip same-subassembly pairs.",
             "default": true
           },
           "group_by_pair": {
             "type": "boolean",
-            "description": "Group interferences by component pair.",
+            "description": "Group by pair.",
             "default": true
           }
         }
@@ -443,48 +443,48 @@
     },
     {
       "name": "sw_capture_viewport_quad",
-      "description": "Capture a multi-view composite PNG of standard 3D views (or all sheets for .SLDDRW) with labels and overall dimensions.",
+      "description": "Capture multi-view PNG (or all .SLDDRW sheets).",
       "inputSchema": {
         "type": "object",
         "properties": {
           "target_doc": {
             "type": "string",
-            "description": "Document title/path."
+            "description": "Doc title/path."
           },
           "views": {
             "type": "array",
-            "description": "View names (default: 7 standard views).",
+            "description": "View names.",
             "items": {
               "type": "string"
             }
           },
           "include_all_standard_views": {
             "type": "boolean",
-            "description": "Append any missing 7 standard views.",
+            "description": "Include 7 standard views.",
             "default": true
           },
           "sheets": {
             "type": "array",
-            "description": "Drawing sheet names/1-based indices.",
+            "description": "Sheet names/indices.",
             "items": {
               "type": "string"
             }
           },
           "highlight_tokens": {
             "type": "array",
-            "description": "Tokens/features to highlight.",
+            "description": "Tokens to highlight.",
             "items": {
               "type": "string"
             }
           },
           "panel_width_px": {
             "type": "integer",
-            "description": "Panel width (px).",
+            "description": "Panel width.",
             "default": 640
           },
           "panel_height_px": {
             "type": "integer",
-            "description": "Panel height (px).",
+            "description": "Panel height.",
             "default": 480
           },
           "save_png_path": {
@@ -1592,57 +1592,57 @@
     },
     {
       "name": "sw_build_part_features",
-      "description": "Build or rebuild a parametric part in one Undo transaction with optional save_after, capture_quad, and summary.",
+      "description": "Build/rebuild parametric part in one Undo transaction.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "reset_first": {
             "type": "boolean",
-            "description": "Clear user features/sketches before building.",
+            "description": "Clear features first.",
             "default": false
           },
           "units": {
             "type": "string",
-            "description": "Default units: mm, in, or m."
+            "description": "mm, in, or m."
           },
           "equations": {
             "type": "object",
-            "description": "Optional equations args applied before features."
+            "description": "Pre-feature equations."
           },
           "features": {
             "type": "array",
-            "description": "Ordered steps [{op:'ref_plane'|'sketch_2d'|'sketch_3d'|'extrude'|'revolve'|'hole_wizard'|'hole_preset'|'fillet'|'chamfer'|'shell'|'pattern'|'mirror'|'label'|'teardrop'|'crisscross_bridge'|'joinery', ...}].",
+            "description": "Ordered feature steps (sketch_2d, extrude, hole_wizard, fillet, etc.).",
             "items": {
               "type": "object"
             }
           },
           "auto_fully_define": {
             "type": "boolean",
-            "description": "Auto-fully-define 2D sketches.",
+            "description": "Fully define sketches.",
             "default": true
           },
           "keep_sketches_visible": {
             "type": "boolean",
-            "description": "Leave newly created sketches visible.",
+            "description": "Keep sketches visible.",
             "default": false
           },
           "target_doc": {
             "type": "string",
-            "description": "Document title/path."
+            "description": "Doc title/path."
           },
           "save_after": {
             "type": "boolean",
-            "description": "Save document after edit.",
+            "description": "Save after edit.",
             "default": false
           },
           "capture_quad": {
             "type": "boolean",
-            "description": "Attach multi-view viewport PNG after edit.",
+            "description": "Capture quad PNG.",
             "default": false
           },
           "return_summary": {
             "type": "boolean",
-            "description": "Include compact {bodies, features, rebuild_errors, bbox} summary.",
+            "description": "Return compact summary.",
             "default": true
           }
         },
@@ -2776,13 +2776,13 @@
     },
     {
       "name": "sw_audit_dfm",
-      "description": "Audit geometry against shop_profile.json & sendcutsend_catalog.json for 3D printing, CNC carving, SendCutSend sheet metal, or woodworking.",
+      "description": "Audit geometry against shop DFM rules.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "process": {
             "type": "string",
-            "description": "Manufacturing process.",
+            "description": "Process.",
             "default": "3d_printing",
             "enum": [
               "3d_printing",
@@ -2797,23 +2797,23 @@
           },
           "thickness_in": {
             "type": "number",
-            "description": "Sheet thickness (in)."
+            "description": "Thickness (in)."
           },
           "build_direction": {
             "type": "array",
-            "description": "Print bed normal [x,y,z].",
+            "description": "Bed normal [x,y,z].",
             "items": {
               "type": "number"
             }
           },
           "min_web_thickness_mm": {
             "type": "number",
-            "description": "Min web thickness (mm).",
+            "description": "Min web (mm).",
             "default": 1.2
           },
           "target_doc": {
             "type": "string",
-            "description": "Document title/path."
+            "description": "Doc title/path."
           }
         },
         "required": [
@@ -3102,13 +3102,13 @@
     },
     {
       "name": "sw_execute_csharp",
-      "description": "Compile (Roslyn C#, cached) and run C# against live SOLIDWORKS COM (swApp, swModel, swPart, swAssy, swDraw, log) + SwHelper.* with auto UI suppression, Undo, and final EditRebuild3(). Call sw_inspect_helpers for SwHelper signatures.",
+      "description": "Compile & run C# against SOLIDWORKS COM + SwHelper (auto UI suppress & rebuild).",
       "inputSchema": {
         "type": "object",
         "properties": {
           "code_body": {
             "type": "string",
-            "description": "C# method body returning object. Globals: swApp, swModel, swPart, swAssy, swDraw, log. SwHelper domains: DocUi, Select, Sketch, Feature, Assembly (inspect via sw_inspect_helpers)."
+            "description": "C# body (globals: swApp, swModel, swPart, swAssy, swDraw, log; see sw_inspect_helpers)."
           },
           "undo_name": {
             "type": "string",
@@ -3117,53 +3117,53 @@
           },
           "rollback_on_error": {
             "type": "boolean",
-            "description": "Undo edits on exception.",
+            "description": "Undo on error.",
             "default": true
           },
           "use_undo_transaction": {
             "type": "boolean",
-            "description": "Wrap in Undo transaction.",
+            "description": "Undo scope.",
             "default": true
           },
           "suppress_ui": {
             "type": "boolean",
-            "description": "Suppress viewport/tree updates and run EditRebuild3() once in finally.",
+            "description": "Suppress UI & auto-rebuild.",
             "default": true
           },
           "additional_usings": {
             "type": "array",
-            "description": "Extra C# namespaces.",
+            "description": "Extra usings.",
             "items": {
               "type": "string"
             }
           },
           "compile_only": {
             "type": "boolean",
-            "description": "Compile-check only without SOLIDWORKS.",
+            "description": "Compile only.",
             "default": false
           },
           "allow_disconnected": {
             "type": "boolean",
-            "description": "Run even when SOLIDWORKS is closed.",
+            "description": "Run if SW closed.",
             "default": false
           },
           "target_doc": {
             "type": "string",
-            "description": "Target document title/path."
+            "description": "Doc title/path."
           },
           "save_after": {
             "type": "boolean",
-            "description": "Save document after edit.",
+            "description": "Save after edit.",
             "default": false
           },
           "capture_quad": {
             "type": "boolean",
-            "description": "Attach multi-view viewport PNG after edit.",
+            "description": "Capture quad PNG.",
             "default": false
           },
           "return_summary": {
             "type": "boolean",
-            "description": "Include compact {bodies, features, rebuild_errors, bbox} summary.",
+            "description": "Return compact summary.",
             "default": false
           }
         },
@@ -3174,13 +3174,13 @@
     },
     {
       "name": "sw_inspect_helpers",
-      "description": "Inspect available SwHelper and SwSketchScope C# helper signatures and XML unit docs before writing sw_execute_csharp.",
+      "description": "List SwHelper C# signatures and units.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "domain": {
             "type": "string",
-            "description": "Helper domain to inspect (use 'all_names' for compact index, or a specific domain for full signatures).",
+            "description": "Domain.",
             "default": "all_names",
             "enum": [
               "all_names",
@@ -3193,7 +3193,7 @@
           },
           "filter": {
             "type": "string",
-            "description": "Optional case-insensitive substring filter on method name or summary."
+            "description": "Name/summary filter."
           }
         }
       }

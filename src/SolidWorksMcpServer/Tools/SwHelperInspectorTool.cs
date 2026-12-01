@@ -73,20 +73,20 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_inspect_helpers",
-                Description = "Inspect available SwHelper and SwSketchScope C# helper signatures and XML unit docs before writing sw_execute_csharp.",
+                Description = "List SwHelper C# signatures and units.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
                     {
                         "domain",
                         JsonHelper.Prop(
                             "string",
-                            "Helper domain to inspect (use 'all_names' for compact index, or a specific domain for full signatures).",
+                            "Domain.",
                             "all_names",
                             new[] { "all_names", "DocUi", "Select", "Sketch", "Feature", "Assembly" })
                     },
                     {
                         "filter",
-                        JsonHelper.Prop("string", "Optional case-insensitive substring filter on method name or summary.")
+                        JsonHelper.Prop("string", "Name/summary filter.")
                     }
                 }),
                 Handler = args => HandleInspectHelpers(args)
@@ -138,12 +138,14 @@ namespace SolidWorksMcpServer.Tools
                 if (other.Count > 0)
                     byDomain["Other"] = other;
 
-                return McpToolResult.JsonText(new
+                Dictionary<string, object> allRes = new Dictionary<string, object>
                 {
-                    domain = "all_names",
-                    filter = filter,
-                    domains = byDomain
-                });
+                    { "domain", "all_names" },
+                    { "domains", byDomain }
+                };
+                if (!string.IsNullOrEmpty(filter))
+                    allRes["filter"] = filter;
+                return McpToolResult.JsonText(allRes);
             }
 
             string matchedDomain = DomainMethodMap.Keys.FirstOrDefault(k => string.Equals(k, domain, StringComparison.OrdinalIgnoreCase));
@@ -161,12 +163,10 @@ namespace SolidWorksMcpServer.Tools
                 string sig = FormatSignature("SwHelper", mi);
                 string summary = LookupXmlSummary(xmlDocs, mi);
                 if (!MatchesFilter(mi.Name, summary + " " + sig, filter)) continue;
-                entries.Add(new Dictionary<string, object>
-                {
-                    { "name", mi.Name },
-                    { "signature", sig },
-                    { "summary", summary }
-                });
+                Dictionary<string, object> entry = new Dictionary<string, object> { { "signature", sig } };
+                if (!string.IsNullOrEmpty(summary))
+                    entry["summary"] = summary;
+                entries.Add(entry);
             }
 
             if (string.Equals(matchedDomain, "Sketch", StringComparison.OrdinalIgnoreCase))
@@ -176,22 +176,22 @@ namespace SolidWorksMcpServer.Tools
                     string sig = FormatSignature("SwSketchScope", mi);
                     string summary = LookupXmlSummary(xmlDocs, mi);
                     if (!MatchesFilter("SwSketchScope." + mi.Name, summary + " " + sig, filter)) continue;
-                    entries.Add(new Dictionary<string, object>
-                    {
-                        { "name", "SwSketchScope." + mi.Name },
-                        { "signature", sig },
-                        { "summary", summary }
-                    });
+                    Dictionary<string, object> entry = new Dictionary<string, object> { { "signature", sig } };
+                    if (!string.IsNullOrEmpty(summary))
+                        entry["summary"] = summary;
+                    entries.Add(entry);
                 }
             }
 
-            return McpToolResult.JsonText(new
+            Dictionary<string, object> res = new Dictionary<string, object>
             {
-                domain = matchedDomain,
-                filter = filter,
-                count = entries.Count,
-                helpers = entries
-            });
+                { "domain", matchedDomain },
+                { "count", entries.Count },
+                { "helpers", entries }
+            };
+            if (!string.IsNullOrEmpty(filter))
+                res["filter"] = filter;
+            return McpToolResult.JsonText(res);
         }
 
         private static bool MatchesFilter(string name, string extra, string filter)

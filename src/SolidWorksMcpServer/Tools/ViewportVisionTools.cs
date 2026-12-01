@@ -29,16 +29,16 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_capture_viewport_quad",
-                Description = "Capture a multi-view composite PNG of standard 3D views (or all sheets for .SLDDRW) with labels and overall dimensions.",
+                Description = "Capture multi-view PNG (or all .SLDDRW sheets).",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") },
-                    { "views", JsonHelper.ArrayProp("string", "View names (default: 7 standard views).") },
-                    { "include_all_standard_views", JsonHelper.Prop("boolean", "Append any missing 7 standard views.", true) },
-                    { "sheets", JsonHelper.ArrayProp("string", "Drawing sheet names/1-based indices.") },
-                    { "highlight_tokens", JsonHelper.ArrayProp("string", "Tokens/features to highlight.") },
-                    { "panel_width_px", JsonHelper.Prop("integer", "Panel width (px).", 640) },
-                    { "panel_height_px", JsonHelper.Prop("integer", "Panel height (px).", 480) },
+                    { "target_doc", JsonHelper.Prop("string", "Doc title/path.") },
+                    { "views", JsonHelper.ArrayProp("string", "View names.") },
+                    { "include_all_standard_views", JsonHelper.Prop("boolean", "Include 7 standard views.", true) },
+                    { "sheets", JsonHelper.ArrayProp("string", "Sheet names/indices.") },
+                    { "highlight_tokens", JsonHelper.ArrayProp("string", "Tokens to highlight.") },
+                    { "panel_width_px", JsonHelper.Prop("integer", "Panel width.", 640) },
+                    { "panel_height_px", JsonHelper.Prop("integer", "Panel height.", 480) },
                     { "save_png_path", JsonHelper.Prop("string", "Output PNG path.") }
                 }),
                 Handler = args => HandleCaptureQuad(swMgr, args)

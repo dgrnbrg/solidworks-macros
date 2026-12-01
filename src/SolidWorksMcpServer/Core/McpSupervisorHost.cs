@@ -391,6 +391,7 @@ namespace SolidWorksMcpServer.Core
                     if (string.Equals(ext, ".exe", StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(ext, ".dll", StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(ext, ".pdb", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(ext, ".xml", StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(ext, ".config", StringComparison.OrdinalIgnoreCase))
                     {
                         string dest = Path.Combine(shadowDir, fi.Name);
