@@ -15,19 +15,20 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_connect_status",
-                Description = "Manage the exclusive SOLIDWORKS multi-agent session lock (status/claim/release/heartbeat/force_claim/force_unlock), attach to a running SOLIDWORKS session (or launch/restart via 3DEXPERIENCE in Microsoft Edge), and inspect open documents.",
+                Description = "Inspect SOLIDWORKS connection/open documents, launch/restart via 3DEXPERIENCE in Edge, or manage the multi-agent session lock (status/claim/release/heartbeat/force_claim/force_unlock).",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "lock_action", JsonHelper.Prop("string", "Exclusive session lock action: status (inspect lock without changing it), claim (acquire lock for agent_id), release (free lock cleanly when finished), heartbeat (renew lease), force_claim (user-authorized override to take lock and abort hung worker), or force_unlock (user-authorized force free).", "status", new[] { "status", "claim", "release", "heartbeat", "force_claim", "force_unlock" }) },
-                    { "agent_id", JsonHelper.Prop("string", "Unique agent/conversation ID (e.g. your Conversation ID) claiming, holding, or releasing the SOLIDWORKS session lock.") },
-                    { "task", JsonHelper.Prop("string", "Brief human-readable task summary displayed to any other agent that checks the lock.") },
-                    { "lease_ttl_seconds", JsonHelper.Prop("integer", "Idle inactivity timeout in seconds before an un-released lock auto-expires (default 900 = 15 minutes).", 900) },
-                    { "abort_running_worker", JsonHelper.Prop("boolean", "For force_claim / force_unlock: terminate any running SolidWorksMcpServer --worker subprocess immediately.", true) },
-                    { "launch_if_closed", JsonHelper.Prop("boolean", "Launch SOLIDWORKS via 3DEXPERIENCE in Microsoft Edge if not already running.", false) },
-                    { "restart_if_running", JsonHelper.Prop("boolean", "Close any running SOLIDWORKS session and restart via 3DEXPERIENCE in Microsoft Edge.", false) },
-                    { "force_restart", JsonHelper.Prop("boolean", "Force restart even if open documents have unsaved changes.", false) },
-                    { "wait_timeout_seconds", JsonHelper.Prop("integer", "Max seconds to wait for SOLIDWORKS COM registration after 3DEXPERIENCE launch.", 90) },
-                    { "minimize_cef_ui", JsonHelper.Prop("boolean", "Unpin the Task Pane and unload the CEF-heavy AURA add-in (SldAuraEx.dll) to reduce SWCEFComWrapper background crash risk (auto-applied on launch/restart).", false) }
+                    { "lock_action", JsonHelper.Prop("string", "Session lock action.", "status", new[] { "status", "claim", "release", "heartbeat", "force_claim", "force_unlock" }) },
+                    { "agent_id", JsonHelper.Prop("string", "Optional agent/conversation ID for the session lock.") },
+                    { "task", JsonHelper.Prop("string", "Brief task summary shown on lock status.") },
+                    { "lease_ttl_seconds", JsonHelper.Prop("integer", "Idle lock timeout in seconds.", 900) },
+                    { "abort_running_worker", JsonHelper.Prop("boolean", "Terminate active worker PID on force_claim/force_unlock.", true) },
+                    { "launch_if_closed", JsonHelper.Prop("boolean", "Launch SOLIDWORKS via 3DEXPERIENCE in Edge if closed.", false) },
+                    { "restart_if_running", JsonHelper.Prop("boolean", "Restart SOLIDWORKS via 3DEXPERIENCE in Edge.", false) },
+                    { "force_restart", JsonHelper.Prop("boolean", "Force restart even with unsaved changes.", false) },
+                    { "wait_timeout_seconds", JsonHelper.Prop("integer", "Max seconds to wait for COM registration.", 90) },
+                    { "minimize_cef_ui", JsonHelper.Prop("boolean", "Unpin Task Pane and unload AURA add-in.", false) },
+                    { "include_all_loaded_docs", JsonHelper.Prop("boolean", "Include hidden/referenced component docs in open_documents.", false) }
                 }),
                 Handler = args => HandleConnectStatus(swMgr, args)
             });
@@ -118,6 +119,7 @@ namespace SolidWorksMcpServer.Tools
             int waitTimeoutSeconds = Math.Max(30, JsonHelper.GetInt(args, "wait_timeout_seconds", 120));
             bool autoMinimizeDefault = lockAction == "claim" || lockAction == "force_claim" || launch || restartIfRunning;
             bool minimizeCefUi = JsonHelper.GetBool(args, "minimize_cef_ui", autoMinimizeDefault);
+            bool includeAllLoadedDocs = JsonHelper.GetBool(args, "include_all_loaded_docs", false);
 
             Dictionary<string, object> claimMeta = null;
             if (lockAction == "claim" || lockAction == "force_claim" || lockAction == "heartbeat")
@@ -181,10 +183,24 @@ namespace SolidWorksMcpServer.Tools
                     });
                 }
 
-                if (!SwComExecutionGate.TryRunSerialized(
-                    2500,
-                    () => ProbeAndBuildConnectStatus(swMgr, launch, restartIfRunning, forceRestart, waitTimeoutSeconds, minimizeCefUi, claimMeta),
-                    out McpToolResult statusRes))
+                McpToolResult statusRes = null;
+                bool acquired = false;
+                int[] backoffsMs = { 0, 250, 500, 1000 };
+                for (int attempt = 0; attempt < backoffsMs.Length; attempt++)
+                {
+                    if (backoffsMs[attempt] > 0)
+                        System.Threading.Thread.Sleep(backoffsMs[attempt]);
+                    if (SwComExecutionGate.TryRunSerialized(
+                        2500,
+                        () => ProbeAndBuildConnectStatus(swMgr, launch, restartIfRunning, forceRestart, waitTimeoutSeconds, minimizeCefUi, includeAllLoadedDocs, claimMeta),
+                        out statusRes))
+                    {
+                        acquired = true;
+                        break;
+                    }
+                }
+
+                if (!acquired)
                 {
                     return McpToolResult.JsonText(new
                     {
@@ -200,7 +216,7 @@ namespace SolidWorksMcpServer.Tools
                 return statusRes;
             }
 
-            return ProbeAndBuildConnectStatus(swMgr, launch, restartIfRunning, forceRestart, waitTimeoutSeconds, minimizeCefUi, claimMeta);
+            return ProbeAndBuildConnectStatus(swMgr, launch, restartIfRunning, forceRestart, waitTimeoutSeconds, minimizeCefUi, includeAllLoadedDocs, claimMeta);
         }
 
         private static McpToolResult ProbeAndBuildConnectStatus(
@@ -210,6 +226,7 @@ namespace SolidWorksMcpServer.Tools
             bool forceRestart,
             int waitTimeoutSeconds,
             bool minimizeCefUi,
+            bool includeAllLoadedDocs,
             Dictionary<string, object> claimMeta)
         {
             ThreeDExperienceLaunchResult launchResult = null;
@@ -229,31 +246,49 @@ namespace SolidWorksMcpServer.Tools
                     });
                 }
             }
-            else if (!launch && !swMgr.TryAttachOnly(out ISldWorks _))
+            else if (!launch)
             {
-                System.Diagnostics.Process[] running = System.Diagnostics.Process.GetProcessesByName("SLDWORKS");
-                if (running.Length > 0)
+                bool attached = false;
+                int[] attachBackoffsMs = { 0, 250, 500, 1000 };
+                for (int attempt = 0; attempt < attachBackoffsMs.Length; attempt++)
                 {
+                    if (attachBackoffsMs[attempt] > 0)
+                        System.Threading.Thread.Sleep(attachBackoffsMs[attempt]);
+                    if (swMgr.TryAttachOnly(out ISldWorks _))
+                    {
+                        attached = true;
+                        break;
+                    }
+                    if (System.Diagnostics.Process.GetProcessesByName("SLDWORKS").Length == 0)
+                        break;
+                }
+
+                if (!attached)
+                {
+                    System.Diagnostics.Process[] running = System.Diagnostics.Process.GetProcessesByName("SLDWORKS");
+                    if (running.Length > 0)
+                    {
+                        return McpToolResult.JsonText(new
+                        {
+                            connected = false,
+                            running_pids = Array.ConvertAll(running, p => p.Id),
+                            visible_windows = ThreeDExperienceEdgeLauncher.DescribeSolidWorksWindows(),
+                            lock_acquired = claimMeta != null ? (bool?)JsonHelper.GetBool(claimMeta, "lock_acquired", false) : null,
+                            session_lock = SwSessionLockManager.GetStatusPayload(),
+                            worker_crash_history = McpSupervisorHost.ReadCrashJournalSummary(),
+                            message = "SLDWORKS.exe is running but its COM interface is not registered in the ROT yet (still loading add-ins, showing a modal/recovery dialog, or running as Administrator)."
+                        });
+                    }
+
                     return McpToolResult.JsonText(new
                     {
                         connected = false,
-                        running_pids = Array.ConvertAll(running, p => p.Id),
-                        visible_windows = ThreeDExperienceEdgeLauncher.DescribeSolidWorksWindows(),
                         lock_acquired = claimMeta != null ? (bool?)JsonHelper.GetBool(claimMeta, "lock_acquired", false) : null,
                         session_lock = SwSessionLockManager.GetStatusPayload(),
                         worker_crash_history = McpSupervisorHost.ReadCrashJournalSummary(),
-                        message = "SLDWORKS.exe is running but its COM interface is not registered in the ROT yet (still loading add-ins, showing a modal/recovery dialog, or running as Administrator)."
+                        message = "SOLIDWORKS is not running in this desktop session. Call sw_connect_status(launch_if_closed=true) to log into 3DEXPERIENCE in Edge and launch SOLIDWORKS Design."
                     });
                 }
-
-                return McpToolResult.JsonText(new
-                {
-                    connected = false,
-                    lock_acquired = claimMeta != null ? (bool?)JsonHelper.GetBool(claimMeta, "lock_acquired", false) : null,
-                    session_lock = SwSessionLockManager.GetStatusPayload(),
-                    worker_crash_history = McpSupervisorHost.ReadCrashJournalSummary(),
-                    message = "SOLIDWORKS is not running in this desktop session. Call sw_connect_status(launch_if_closed=true) to log into 3DEXPERIENCE in Edge and launch SOLIDWORKS Design."
-                });
             }
             else if (launch && !swMgr.TryAttachOnly(out ISldWorks _))
             {
@@ -315,6 +350,7 @@ namespace SolidWorksMcpServer.Tools
             }
 
             List<object> openDocs = new List<object>();
+            int hiddenDocumentCount = 0;
             object[] docs = app.GetDocuments() as object[];
             if (docs != null)
             {
@@ -322,13 +358,22 @@ namespace SolidWorksMcpServer.Tools
                 {
                     if (dObj is IModelDoc2 d)
                     {
-                        openDocs.Add(new
+                        bool isVisible = true;
+                        try { isVisible = d.Visible; } catch { isVisible = true; }
+                        if (!isVisible)
+                            hiddenDocumentCount++;
+
+                        if (includeAllLoadedDocs || isVisible)
                         {
-                            title = d.GetTitle(),
-                            path = d.GetPathName(),
-                            doc_type = d.GetType(),
-                            units = SwConnectionManager.GetDocumentUnits(d)
-                        });
+                            openDocs.Add(new
+                            {
+                                title = d.GetTitle(),
+                                path = d.GetPathName(),
+                                doc_type = d.GetType(),
+                                visible = isVisible,
+                                units = SwConnectionManager.GetDocumentUnits(d)
+                            });
+                        }
                     }
                 }
             }
@@ -348,6 +393,7 @@ namespace SolidWorksMcpServer.Tools
                     units = SwConnectionManager.GetDocumentUnits(active)
                 } : null,
                 open_documents = openDocs,
+                hidden_document_count = hiddenDocumentCount,
                 cef_ui_mitigation = cefMitigation,
                 launch_logs = launchResult != null ? launchResult.Logs : null,
                 worker_crash_history = McpSupervisorHost.ReadCrashJournalSummary()

@@ -32,6 +32,13 @@ $addins = @(
         Title = "3D Print DFM (Teardrops & Crisscross Bridges)"
         Description = "Automated 40 deg Capped Teardrop Crown Reliefs and Integral 2-Tier Crisscross Bridges for 3D Printing"
         DllPath = Join-Path $repoRoot "src\SolidWorks3DPrintDFMAddin\bin\x64\$Configuration\SolidWorks3DPrintDFMAddin.dll"
+    },
+    @{
+        Name = "SwMcpTrampolineAddin"
+        Guid = "{7F4B2C91-8A1E-4D63-B502-E9A41D3C8F72}"
+        Title = "SOLIDWORKS MCP In-Process Trampoline"
+        Description = "Zero-UI in-process STA trampoline for SolidWorksMcpServer"
+        DllPath = Join-Path $repoRoot "src\SwMcpTrampolineAddin\bin\x64\$Configuration\SwMcpTrampolineAddin.dll"
     }
 )
 

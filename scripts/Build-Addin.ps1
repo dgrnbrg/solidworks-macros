@@ -26,6 +26,11 @@ $allProjects = @(
         Name = "SolidWorks3DPrintDFMAddin"
         Csproj = Join-Path $repoRoot "src\SolidWorks3DPrintDFMAddin\SolidWorks3DPrintDFMAddin.csproj"
         OutputDll = Join-Path $repoRoot "src\SolidWorks3DPrintDFMAddin\bin\x64\$Configuration\SolidWorks3DPrintDFMAddin.dll"
+    },
+    @{
+        Name = "SwMcpTrampolineAddin"
+        Csproj = Join-Path $repoRoot "src\SwMcpTrampolineAddin\SwMcpTrampolineAddin.csproj"
+        OutputDll = Join-Path $repoRoot "src\SwMcpTrampolineAddin\bin\x64\$Configuration\SwMcpTrampolineAddin.dll"
     }
 )
 

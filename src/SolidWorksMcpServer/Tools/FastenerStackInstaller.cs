@@ -25,13 +25,23 @@ namespace SolidWorksMcpServer.Tools
 
         public static McpToolResult HandleInstallFastenerStack(SwConnectionManager swMgr, Dictionary<string, object> args)
         {
+            List<object> rawStacks = JsonHelper.GetList(args, "stacks");
+            if (rawStacks.Count == 0 &&
+                (JsonHelper.GetList(args, "items").Count > 0 ||
+                 JsonHelper.GetList(args, "placements").Count > 0 ||
+                 !string.IsNullOrWhiteSpace(JsonHelper.GetString(args, "mcmaster_pn")) ||
+                 !string.IsNullOrWhiteSpace(JsonHelper.GetString(args, "part_path")) ||
+                 JsonHelper.GetBool(args, "allow_placeholder_generation", false)))
+            {
+                return DrawingAndMcMasterTools.HandlePopulateMcMaster(swMgr, args);
+            }
+
             IModelDoc2 doc = swMgr.RequireModel(JsonHelper.GetString(args, "target_doc"));
             if (!(doc is IAssemblyDoc assy))
                 return McpToolResult.Error("sw_install_fastener_stack requires an active Assembly (.SLDASM) document.");
 
-            List<object> rawStacks = JsonHelper.GetList(args, "stacks");
             if (rawStacks.Count == 0)
-                return McpToolResult.Error("Provide a non-empty 'stacks' array.");
+                return McpToolResult.Error("Provide a non-empty 'stacks' array (or 'items' / 'placements' / 'mcmaster_pn').");
 
             ISldWorks app = swMgr.GetApp();
             IMathUtility mu = app.GetMathUtility() as IMathUtility;

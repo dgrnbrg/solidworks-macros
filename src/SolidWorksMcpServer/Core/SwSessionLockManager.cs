@@ -19,6 +19,34 @@ namespace SolidWorksMcpServer.Core
     {
         private const string StateMutexName = @"Local\SolidWorksMcpSessionLockStateMutex";
         public const int DefaultLeaseTtlSeconds = 900;
+        private static readonly object _processAgentLock = new object();
+        private static string _processAgentId;
+
+        public static string GetDefaultProcessAgentId()
+        {
+            return "stdio-" + GetCurrentSupervisorPid().ToString(CultureInfo.InvariantCulture);
+        }
+
+        public static string GetEffectiveAgentId(string explicitAgentId)
+        {
+            string trimmed = (explicitAgentId ?? string.Empty).Trim();
+            if (!string.IsNullOrEmpty(trimmed))
+                return trimmed;
+            lock (_processAgentLock)
+            {
+                if (!string.IsNullOrEmpty(_processAgentId))
+                    return _processAgentId;
+            }
+            return GetDefaultProcessAgentId();
+        }
+
+        private static void SetProcessAgentId(string agentId)
+        {
+            lock (_processAgentLock)
+            {
+                _processAgentId = string.IsNullOrWhiteSpace(agentId) ? null : agentId.Trim();
+            }
+        }
 
         public sealed class SessionLockState
         {
@@ -97,15 +125,13 @@ namespace SolidWorksMcpServer.Core
 
         public static bool IsLockedByOtherAgent(string callerAgentId)
         {
-            string trimmed = (callerAgentId ?? string.Empty).Trim();
+            string effective = GetEffectiveAgentId(callerAgentId);
             return WithStateMutex(() =>
             {
                 SessionLockState state = LoadAndNormalizeState(out _, saveIfChanged: true);
                 if (!state.IsLocked)
                     return false;
-                if (string.IsNullOrEmpty(trimmed))
-                    return true;
-                return !string.Equals(state.AgentId ?? string.Empty, trimmed, StringComparison.OrdinalIgnoreCase);
+                return !string.Equals(state.AgentId ?? string.Empty, effective, StringComparison.OrdinalIgnoreCase);
             });
         }
 
@@ -200,6 +226,18 @@ namespace SolidWorksMcpServer.Core
         {
             if (IsToolExemptFromLock(toolName, args))
             {
+                // Auto-heartbeat if this supervisor currently holds the lock.
+                WithStateMutex<int>(() =>
+                {
+                    SessionLockState s = LoadAndNormalizeState(out _, saveIfChanged: true);
+                    string effective = GetEffectiveAgentId(args != null ? JsonHelper.GetString(args, "agent_id", string.Empty) : string.Empty);
+                    if (s.IsLocked && string.Equals(s.AgentId ?? string.Empty, effective, StringComparison.OrdinalIgnoreCase))
+                    {
+                        s.LastActivityUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+                        SaveState(s);
+                    }
+                    return 0;
+                });
                 generation = 0;
                 blockedError = null;
                 return true;
@@ -210,7 +248,8 @@ namespace SolidWorksMcpServer.Core
             bool allowed = WithStateMutex(() =>
             {
                 SessionLockState state = LoadAndNormalizeState(out HealthInfo health, saveIfChanged: true);
-                string callerAgentId = args != null ? (JsonHelper.GetString(args, "agent_id", string.Empty) ?? string.Empty).Trim() : string.Empty;
+                string explicitAgentId = args != null ? (JsonHelper.GetString(args, "agent_id", string.Empty) ?? string.Empty).Trim() : string.Empty;
+                string callerAgentId = GetEffectiveAgentId(explicitAgentId);
 
                 if (!state.IsLocked)
                 {
@@ -233,41 +272,24 @@ namespace SolidWorksMcpServer.Core
                             state = LoadAndNormalizeState(out health, saveIfChanged: false);
                         }
                     }
-                }
 
-                if (!state.IsLocked)
-                {
-                    outErr = McpToolResult.Error(
-                        string.Format(
-                            CultureInfo.InvariantCulture,
-                            "SOLIDWORKS session lock is not claimed. Before calling '{0}', you MUST claim exclusive access to SOLIDWORKS by calling sw_connect_status(lock_action='claim', agent_id='<your Conversation ID>', task='<brief summary of your task>'), pass that same agent_id on your tool calls, and release it via sw_connect_status(lock_action='release', agent_id='...') when finished.",
-                            toolName),
-                        new Dictionary<string, object>
+                    // Implicit auto-claim on first mutating call when unlocked
+                    if (!state.IsLocked)
+                    {
+                        Dictionary<string, object> autoClaimRes = TryClaimCore(
+                            callerAgentId,
+                            "Auto-claimed on " + toolName,
+                            null,
+                            force: false,
+                            abortRunningWorker: false,
+                            out bool autoClaimErr);
+                        if (autoClaimErr)
                         {
-                            { "lock_required", true },
-                            { "is_locked", false },
-                            { "tool_name", toolName },
-                            { "session_lock", BuildStateDict(state, health) }
-                        });
-                    return false;
-                }
-
-                if (string.IsNullOrEmpty(callerAgentId))
-                {
-                    outErr = McpToolResult.Error(
-                        string.Format(
-                            CultureInfo.InvariantCulture,
-                            "SOLIDWORKS is currently locked by agent_id='{0}' (task: '{1}'). If you ARE agent '{0}', re-issue '{2}' with \"agent_id\": \"{0}\". If you are a DIFFERENT agent, STOP immediately — do NOT call SOLIDWORKS tools and do NOT override the lock; tell the user that SOLIDWORKS is in use by another agent ('{0}': {1}) and ask whether to work on something else, wait, or force-override the lock.",
-                            state.AgentId, state.Task ?? "unspecified", toolName),
-                        new Dictionary<string, object>
-                        {
-                            { "locked_by_other_agent", true },
-                            { "holder_agent_id", state.AgentId },
-                            { "holder_task", state.Task },
-                            { "tool_name", toolName },
-                            { "session_lock", BuildStateDict(state, health) }
-                        });
-                    return false;
+                            outErr = McpToolResult.JsonText(autoClaimRes, isError: true);
+                            return false;
+                        }
+                        state = LoadAndNormalizeState(out health, saveIfChanged: false);
+                    }
                 }
 
                 if (!string.Equals(state.AgentId ?? string.Empty, callerAgentId, StringComparison.OrdinalIgnoreCase))
@@ -288,6 +310,8 @@ namespace SolidWorksMcpServer.Core
                         });
                     return false;
                 }
+
+                SetProcessAgentId(state.AgentId);
 
                 string nowIso = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
                 state.SupervisorPid = GetCurrentSupervisorPid();
@@ -356,18 +380,7 @@ namespace SolidWorksMcpServer.Core
             bool abortRunningWorker,
             out bool isError)
         {
-            string trimmedAgent = (agentId ?? string.Empty).Trim();
-            if (string.IsNullOrEmpty(trimmedAgent))
-            {
-                SessionLockState cur = LoadAndNormalizeState(out HealthInfo curHealth, saveIfChanged: true);
-                isError = true;
-                return new Dictionary<string, object>
-                {
-                    { "lock_acquired", false },
-                    { "error", "agent_id is required to claim the SOLIDWORKS session lock (pass your Conversation ID as agent_id)." },
-                    { "session_lock", BuildStateDict(cur, curHealth) }
-                };
-            }
+            string trimmedAgent = GetEffectiveAgentId(agentId);
 
             SessionLockState state = LoadAndNormalizeState(out HealthInfo health, saveIfChanged: true);
             string reclaimedFromNote = null;
@@ -449,6 +462,7 @@ namespace SolidWorksMcpServer.Core
                 state.LastNote = "Claimed by '" + trimmedAgent + "'.";
 
             SaveState(state);
+            SetProcessAgentId(trimmedAgent);
             health = EvaluateHealth(state);
             isError = false;
 
@@ -470,7 +484,7 @@ namespace SolidWorksMcpServer.Core
             out bool isError)
         {
             SessionLockState state = LoadAndNormalizeState(out HealthInfo health, saveIfChanged: true);
-            string trimmedAgent = (agentId ?? string.Empty).Trim();
+            string trimmedAgent = GetEffectiveAgentId(agentId);
 
             if (!state.IsLocked)
             {
@@ -535,6 +549,7 @@ namespace SolidWorksMcpServer.Core
                 : string.Format(CultureInfo.InvariantCulture, "Released cleanly by '{0}'.", prevAgent);
 
             SaveState(state);
+            SetProcessAgentId(null);
             health = EvaluateHealth(state);
             isError = false;
 

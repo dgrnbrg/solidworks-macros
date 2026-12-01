@@ -60,6 +60,7 @@ namespace SolidWorksMcpServer.Tools
             }
         }
 
+        /// <summary>Disables the interactive dimension-value input popup on sketch dimension creation.</summary>
         public static void SuppressDimensionInputPopup(ISldWorks app = null)
         {
             ISldWorks target = app ?? ResolveActiveApp();
@@ -148,8 +149,11 @@ namespace SolidWorksMcpServer.Tools
             try
             {
                 IFeatureManager fm = doc.FeatureManager;
-                if (fm != null && !fm.EnableFeatureTree)
-                    fm.EnableFeatureTree = true;
+                if (fm != null)
+                {
+                    if (!fm.EnableFeatureTree) fm.EnableFeatureTree = true;
+                    if (!fm.EnableFeatureTreeWindow) fm.EnableFeatureTreeWindow = true;
+                }
             }
             catch { }
 
@@ -384,6 +388,7 @@ namespace SolidWorksMcpServer.Tools
             return CreateCornerRectangleSafe(sm, xc - dx, yc - dy, zc, xc + dx, yc + dy, zp);
         }
 
+        /// <summary>2D sketch coordinate pair in meters (u, v).</summary>
         public struct SketchPoint2D
         {
             public double u;
@@ -408,12 +413,14 @@ namespace SolidWorksMcpServer.Tools
             }
         }
 
+        /// <summary>Projects a 3D model point (meters) into active 2D sketch (u, v) coordinates (meters) using raw transform array data.</summary>
         public static SketchPoint2D ProjectModelToSketch2D(double[] modelToSketchArrayData, double xMeters, double yMeters, double zMeters)
         {
             SwConnectionManager.MapPointToSketch2D(modelToSketchArrayData, xMeters, yMeters, zMeters, out double sx, out double sy);
             return new SketchPoint2D(sx, sy);
         }
 
+        /// <summary>Projects a 3D model point (meters) into active 2D sketch (u, v) coordinates (meters) using an IMathTransform.</summary>
         public static SketchPoint2D ProjectModelToSketch2D(IMathTransform modelToSketch, double xMeters, double yMeters, double zMeters)
         {
             double[] arr = modelToSketch != null ? modelToSketch.ArrayData as double[] : null;
@@ -421,12 +428,14 @@ namespace SolidWorksMcpServer.Tools
             return new SketchPoint2D(sx, sy);
         }
 
+        /// <summary>Projects a 3D model point (mm) into active 2D sketch (u, v) coordinates (meters) using raw transform array data.</summary>
         public static SketchPoint2D ProjectModelMmToSketch2D(double[] modelToSketchArrayData, double xMm, double yMm, double zMm)
         {
             SwConnectionManager.MapPointToSketch2D(modelToSketchArrayData, xMm * 0.001, yMm * 0.001, zMm * 0.001, out double sx, out double sy);
             return new SketchPoint2D(sx, sy);
         }
 
+        /// <summary>Projects a 3D model point (mm) into active 2D sketch (u, v) coordinates (meters) using an IMathTransform.</summary>
         public static SketchPoint2D ProjectModelMmToSketch2D(IMathTransform modelToSketch, double xMm, double yMm, double zMm)
         {
             double[] arr = modelToSketch != null ? modelToSketch.ArrayData as double[] : null;
@@ -442,6 +451,7 @@ namespace SolidWorksMcpServer.Tools
             _pendingPostDeleteRebuild = false;
         }
 
+        /// <summary>Safely activates an open SOLIDWORKS document by title or file path without swUserDecision modal prompts.</summary>
         public static IModelDoc2 Activate(string docName)
         {
             return Activate(_ctxApp, docName);
@@ -460,17 +470,19 @@ namespace SolidWorksMcpServer.Tools
             private readonly IFeatureManager _fm;
             private readonly bool _prevTree;
             private readonly bool _hadTree;
+            private readonly bool _prevTreeWin;
+            private readonly bool _hadTreeWin;
             private readonly IModelView _view;
             private readonly bool _prevGfx;
             private readonly bool _hadGfx;
             private bool _disposed;
 
-            internal UiUpdateScope(IModelDoc2 doc)
+            internal UiUpdateScope(IModelDoc2 doc, bool suppressFeatureTree = true)
             {
                 if (doc == null) return;
                 try { SwConnectionManager.MaskNonMdiControlBarsVisible(_ctxApp); } catch { }
 
-                if (doc is IAssemblyDoc)
+                if (suppressFeatureTree && (doc is IAssemblyDoc || doc is IPartDoc))
                 {
                     try
                     {
@@ -480,6 +492,10 @@ namespace SolidWorksMcpServer.Tools
                             _prevTree = _fm.EnableFeatureTree;
                             _hadTree = true;
                             if (_prevTree) _fm.EnableFeatureTree = false;
+
+                            _prevTreeWin = _fm.EnableFeatureTreeWindow;
+                            _hadTreeWin = true;
+                            if (_prevTreeWin) _fm.EnableFeatureTreeWindow = false;
                         }
                     }
                     catch { }
@@ -506,6 +522,10 @@ namespace SolidWorksMcpServer.Tools
                 {
                     try { _fm.EnableFeatureTree = _prevTree; } catch { }
                 }
+                if (_hadTreeWin && _fm != null)
+                {
+                    try { _fm.EnableFeatureTreeWindow = _prevTreeWin; } catch { }
+                }
                 if (_hadGfx && _view != null)
                 {
                     try { _view.EnableGraphicsUpdate = _prevGfx; } catch { }
@@ -513,9 +533,10 @@ namespace SolidWorksMcpServer.Tools
             }
         }
 
-        public static IDisposable SuppressUiUpdates(IModelDoc2 doc = null)
+        /// <summary>Suppresses viewport graphics updates (all docs) and FeatureManager tree updates when safe; dispose before EditRebuild3().</summary>
+        public static IDisposable SuppressUiUpdates(IModelDoc2 doc = null, bool suppressFeatureTree = true)
         {
-            return new UiUpdateScope(doc ?? _ctxModel);
+            return new UiUpdateScope(doc ?? _ctxModel, suppressFeatureTree);
         }
 
         /// <summary>
@@ -879,6 +900,7 @@ namespace SolidWorksMcpServer.Tools
                 results.Add(feat);
         }
 
+        /// <summary>Safely activates an open SOLIDWORKS document by title or file path using the given ISldWorks instance.</summary>
         public static IModelDoc2 Activate(ISldWorks swApp, string docName)
         {
             ISldWorks app = swApp ?? _ctxApp;
@@ -923,6 +945,7 @@ namespace SolidWorksMcpServer.Tools
             throw new InvalidOperationException("Could not find or open SOLIDWORKS document matching: " + docName);
         }
 
+        /// <summary>Creates a reference plane offset by signedOffsetMeters (meters) from basePlane and blanks it.</summary>
         public static IFeature MakeOffsetPlane(IModelDoc2 doc, string basePlane, double signedOffsetMeters, string name = null)
         {
             if (doc == null) doc = _ctxModel;
@@ -998,6 +1021,7 @@ namespace SolidWorksMcpServer.Tools
             return feat;
         }
 
+        /// <summary>Finds a planar face entity in a part or assembly component matching normal and position criteria (meters).</summary>
         public static IEntity FindPlanarFace(
             IComponent2 comp,
             double[] worldPointMm,
@@ -1027,6 +1051,7 @@ namespace SolidWorksMcpServer.Tools
             return face != null ? comp.GetCorrespondingEntity(face) as IEntity : null;
         }
 
+        /// <summary>Finds a planar face in a part document matching normal and position criteria (meters).</summary>
         public static IFace2 FindPartPlanarFace(
             IPartDoc part,
             double[] localPointMm,
@@ -1109,6 +1134,7 @@ namespace SolidWorksMcpServer.Tools
             return bestContained ?? bestAny;
         }
 
+        /// <summary>Returns true if a planar solid face is currently selected in the document.</summary>
         public static bool IsPlanarSolidFaceSelected(IModelDoc2 doc = null)
         {
             doc = doc ?? _ctxModel;
@@ -1130,6 +1156,7 @@ namespace SolidWorksMcpServer.Tools
             }
         }
 
+        /// <summary>Resolves a planar solid face from a token or active selection for Hole Wizard placement.</summary>
         public static IFace2 TryResolvePlanarSolidFaceForHole(
             IModelDoc2 doc,
             string faceOrPlaneToken,
@@ -1247,6 +1274,7 @@ namespace SolidWorksMcpServer.Tools
             return bestFace;
         }
 
+        /// <summary>Finds a cylindrical face entity matching axis, radius (meters), and position criteria (meters).</summary>
         public static IEntity FindCylindricalFace(
             IComponent2 comp,
             double[] worldPointMm,
@@ -1325,6 +1353,7 @@ namespace SolidWorksMcpServer.Tools
             return best != null ? comp.GetCorrespondingEntity(best) as IEntity : null;
         }
 
+        /// <summary>Moves components into a named FeatureManager folder in an assembly.</summary>
         public static int MoveComponentsToFolder(IAssemblyDoc assy, IEnumerable<IComponent2> comps, string folderName = "McMaster Hardware")
         {
             if (assy == null || comps == null) return 0;
@@ -1334,6 +1363,7 @@ namespace SolidWorksMcpServer.Tools
             return AssemblyGeometryHelper.MoveComponentsToFolder(assy as IModelDoc2, assy, list, folderName);
         }
 
+        /// <summary>Moves named components into a named FeatureManager folder in an assembly.</summary>
         public static int MoveComponentsToFolder(IAssemblyDoc assy, IEnumerable<string> compNames, string folderName = "McMaster Hardware")
         {
             if (assy == null || compNames == null) return 0;
@@ -1341,6 +1371,7 @@ namespace SolidWorksMcpServer.Tools
             return AssemblyGeometryHelper.MoveComponentsToFolder(assy as IModelDoc2, assy, list, folderName);
         }
 
+        /// <summary>Moves a raw object array of components into a named FeatureManager folder in an assembly.</summary>
         public static int MoveComponentsToFolder(IAssemblyDoc assy, object[] comps, string folderName = "McMaster Hardware")
         {
             if (assy == null || comps == null) return 0;
@@ -1350,6 +1381,7 @@ namespace SolidWorksMcpServer.Tools
             return AssemblyGeometryHelper.MoveComponentsToFolder(assy as IModelDoc2, assy, list, folderName);
         }
 
+        /// <summary>Mates two components by aligning their principal planes with optional offsets (meters).</summary>
         public static List<IMate2> MateByPrincipalPlanes(
             IAssemblyDoc assy,
             IComponent2 comp,
@@ -1815,6 +1847,7 @@ namespace SolidWorksMcpServer.Tools
             return true;
         }
 
+        /// <summary>Returns the top-level components in an assembly (optionally filtering out suppressed ones).</summary>
         public static List<IComponent2> TopComponents(
             IAssemblyDoc assy = null,
             string prefix = null,
@@ -1841,6 +1874,7 @@ namespace SolidWorksMcpServer.Tools
             return list;
         }
 
+        /// <summary>Creates a translation MathTransform in meters (x, y, z).</summary>
         public static MathTransform MakeTransform(
             double[] ex,
             double[] ey,
@@ -1850,6 +1884,7 @@ namespace SolidWorksMcpServer.Tools
             return MakeTransform(_ctxApp, ex, ey, ez, originMm);
         }
 
+        /// <summary>Creates a translation MathTransform in meters (x, y, z).</summary>
         public static MathTransform MakeTransform(
             ISldWorks app,
             double[] ex,
@@ -1886,6 +1921,7 @@ namespace SolidWorksMcpServer.Tools
             }) as MathTransform;
         }
 
+        /// <summary>Creates an assembly mate between two entity objects with optional distance/angle (meters/radians).</summary>
         public static IMate2 MateEntities(
             IAssemblyDoc assy,
             IEntity entA,
@@ -2049,6 +2085,7 @@ namespace SolidWorksMcpServer.Tools
             }
         }
 
+        /// <summary>Converts a swConstrainedStatus_e integer code into a readable status label.</summary>
         public static string GetConstrainedStatusLabel(int status)
         {
             switch (status)
@@ -2516,6 +2553,7 @@ namespace SolidWorksMcpServer.Tools
             return pts;
         }
 
+        /// <summary>Selects a sketch segment, sketch point, or named entity in the active sketch.</summary>
         public static bool SelectSketchObject(IModelDoc2 doc, object entity, bool append = false, int mark = 0)
         {
             if (doc == null || entity == null) return false;
@@ -2561,6 +2599,7 @@ namespace SolidWorksMcpServer.Tools
             return false;
         }
 
+        /// <summary>Normalizes a sketch relation alias (e.g. horizontal, coincident, tangent) to its SOLIDWORKS sg* name.</summary>
         public static string NormalizeSketchRelationName(string relation)
         {
             if (string.IsNullOrWhiteSpace(relation)) return string.Empty;
@@ -2596,6 +2635,7 @@ namespace SolidWorksMcpServer.Tools
             }
         }
 
+        /// <summary>Adds a sketch dimension (value in meters or radians; optional equation expression) and returns its Dim@Sketch ref.</summary>
         public static string AddSketchDimension(
             IModelDoc2 doc,
             object entityA,
@@ -2714,6 +2754,7 @@ namespace SolidWorksMcpServer.Tools
             }
         }
 
+        /// <summary>Creates or updates a SOLIDWORKS dimension equation ("Dim@Sketch" = expr) and evaluates equations.</summary>
         public static bool UpsertDimensionEquation(IModelDoc2 doc, string lhsDimRef, string rhsExpression)
         {
             doc = doc ?? _ctxModel;
@@ -2830,6 +2871,7 @@ namespace SolidWorksMcpServer.Tools
             }
         }
 
+        /// <summary>Enters in-context Edit Part mode for a component in an assembly.</summary>
         public static bool BeginEditPartInAssembly(
             IAssemblyDoc assy,
             string componentName,
@@ -2901,6 +2943,7 @@ namespace SolidWorksMcpServer.Tools
             return true;
         }
 
+        /// <summary>Adds an in-context sketch relation between a sketch entity and an external assembly entity.</summary>
         public static bool AddInContextRelation(
             IModelDoc2 assyDoc,
             object localSketchEntityOrPoint,
@@ -2965,6 +3008,7 @@ namespace SolidWorksMcpServer.Tools
             }
         }
 
+        /// <summary>Projects external assembly edges/entities into the active in-context sketch via SketchUseEdge2.</summary>
         public static bool ConvertEntitiesInContext(
             IModelDoc2 assyDoc,
             IList<object> externalEntities,
@@ -3040,6 +3084,7 @@ namespace SolidWorksMcpServer.Tools
             }
         }
 
+        /// <summary>Exits in-context Edit Part mode in an assembly, optionally fully defining the active sketch first.</summary>
         public static void EndEditPartInAssembly(IAssemblyDoc assy = null, bool autoFullyDefine = true)
         {
             IModelDoc2 assyDoc = (assy as IModelDoc2) ?? _ctxModel;
@@ -3066,6 +3111,7 @@ namespace SolidWorksMcpServer.Tools
             }
         }
 
+        /// <summary>Builds a diagnostic summary of sketch constraint status, under-defined segments, and relation counts.</summary>
         public static Dictionary<string, object> BuildSketchHealthSummary(IModelDoc2 doc = null)
         {
             doc = doc ?? _ctxModel;
@@ -3192,12 +3238,563 @@ namespace SolidWorksMcpServer.Tools
             return null;
         }
 
+        /// <summary>Saves the document silently using swSaveAsOptions_Silent.</summary>
         public static bool SaveSilent(IModelDoc2 doc = null)
         {
             doc = doc ?? _ctxModel;
             if (doc == null) return false;
             int errs = 0, warns = 0;
             return doc.Save3((int)swSaveAsOptions_e.swSaveAsOptions_Silent, ref errs, ref warns);
+        }
+
+        // -----------------------------------------------------------------
+        // Fluent Selection, Sketching, Feature & Parameter Helpers (Mm/M/In)
+        // -----------------------------------------------------------------
+
+        /// <summary>Selects a named feature, plane, face/edge token, or entity by optional type.</summary>
+        public static bool Select(IModelDoc2 doc, string name, string type = "", bool append = false, int mark = 0)
+        {
+            doc = doc ?? _ctxModel;
+            if (doc == null || string.IsNullOrWhiteSpace(name)) return false;
+            string trimmed = name.Trim();
+            if (!string.IsNullOrWhiteSpace(type))
+            {
+                if (doc.Extension.SelectByID2(trimmed, type.Trim(), 0, 0, 0, append, mark, null, 0))
+                    return true;
+            }
+            return SwConnectionManager.TrySelectByToken(doc, trimmed, append, mark);
+        }
+
+        /// <summary>Selects an entity by firing a ray from (xM, yM, zM) (meters) along (dx, dy, dz) with hit radiusM (meters).</summary>
+        public static bool SelectRay(
+            IModelDoc2 doc,
+            double xM,
+            double yM,
+            double zM,
+            double dx,
+            double dy,
+            double dz,
+            double radiusM = 0.001,
+            int typeWanted = (int)swSelectType_e.swSelFACES,
+            bool append = false,
+            int mark = 0)
+        {
+            doc = doc ?? _ctxModel;
+            if (doc == null) return false;
+            return doc.Extension.SelectByRay(xM, yM, zM, dx, dy, dz, radiusM, typeWanted, append, mark, 0);
+        }
+
+        /// <summary>Selects an entity by firing a ray from (xMm, yMm, zMm) (mm) along (dx, dy, dz) with hit radiusMm (mm).</summary>
+        public static bool SelectRayMm(
+            IModelDoc2 doc,
+            double xMm,
+            double yMm,
+            double zMm,
+            double dx,
+            double dy,
+            double dz,
+            double radiusMm = 1.0,
+            int typeWanted = (int)swSelectType_e.swSelFACES,
+            bool append = false,
+            int mark = 0)
+        {
+            return SelectRay(doc, xMm * 0.001, yMm * 0.001, zMm * 0.001, dx, dy, dz, radiusMm * 0.001, typeWanted, append, mark);
+        }
+
+        /// <summary>Clears the active selection list in the document.</summary>
+        public static void ClearSelection(IModelDoc2 doc = null, bool all = true)
+        {
+            doc = doc ?? _ctxModel;
+            if (doc == null) return;
+            try { doc.ClearSelection2(all); } catch { }
+        }
+
+        /// <summary>Opens a 2D sketch on planeOrFace, runs build(SwSketchScope), optionally auto-fully-defines, and closes the sketch.</summary>
+        public static IFeature SketchOn(
+            IModelDoc2 doc,
+            string planeOrFace,
+            Action<SwSketchScope> build,
+            bool autoFullyDefine = true,
+            string name = null)
+        {
+            doc = doc ?? _ctxModel;
+            if (doc == null) throw new ArgumentNullException("doc");
+            if (string.IsNullOrWhiteSpace(planeOrFace)) throw new ArgumentNullException("planeOrFace");
+            if (build == null) throw new ArgumentNullException("build");
+
+            doc.ClearSelection2(true);
+            if (!SwConnectionManager.TrySelectByToken(doc, planeOrFace, false, 0))
+                throw new InvalidOperationException("Could not select plane or face: " + planeOrFace);
+
+            ISketchManager sm = doc.SketchManager;
+            if (sm == null) throw new InvalidOperationException("Document SketchManager is unavailable.");
+
+            sm.InsertSketchSafe(true);
+            ISketch activeSketch = sm.ActiveSketch;
+            IFeature sketchFeat = activeSketch as IFeature;
+            if (sketchFeat != null && !string.IsNullOrWhiteSpace(name))
+            {
+                try { sketchFeat.Name = name.Trim(); } catch { }
+            }
+
+            bool bodySucceeded = false;
+            try
+            {
+                build(new SwSketchScope(doc, sm));
+                bodySucceeded = true;
+            }
+            finally
+            {
+                if (bodySucceeded && autoFullyDefine)
+                {
+                    try { FullyDefineActiveSketch(doc); } catch { }
+                }
+                try
+                {
+                    if (sm.ActiveSketch != null)
+                        sm.InsertSketchSafe(true);
+                }
+                catch { }
+            }
+
+            return sketchFeat;
+        }
+
+        /// <summary>Creates a reference plane offset by signedOffsetMm (mm) from basePlane and blanks it.</summary>
+        public static IFeature MakeOffsetPlaneMm(IModelDoc2 doc, string basePlane, double signedOffsetMm, string name = null)
+        {
+            return MakeOffsetPlane(doc, basePlane, signedOffsetMm * 0.001, name);
+        }
+
+        /// <summary>Creates a reference plane offset by signedOffsetIn (inches) from basePlane and blanks it.</summary>
+        public static IFeature MakeOffsetPlaneIn(IModelDoc2 doc, string basePlane, double signedOffsetIn, string name = null)
+        {
+            return MakeOffsetPlane(doc, basePlane, signedOffsetIn * 0.0254, name);
+        }
+
+        private static void ResolveExtrudeEndCondition(
+            string endCondition,
+            out bool singleDir,
+            out int endCond1,
+            out int endCond2)
+        {
+            string norm = (endCondition ?? "Blind").Trim().ToLowerInvariant();
+            singleDir = true;
+            endCond2 = (int)swEndConditions_e.swEndCondBlind;
+            switch (norm)
+            {
+                case "throughall":
+                case "through_all":
+                    endCond1 = (int)swEndConditions_e.swEndCondThroughAll;
+                    break;
+                case "throughallboth":
+                case "through_all_both":
+                    singleDir = false;
+                    endCond1 = (int)swEndConditions_e.swEndCondThroughAll;
+                    endCond2 = (int)swEndConditions_e.swEndCondThroughAll;
+                    break;
+                case "midplane":
+                case "mid_plane":
+                    endCond1 = (int)swEndConditions_e.swEndCondMidPlane;
+                    break;
+                default:
+                    endCond1 = (int)swEndConditions_e.swEndCondBlind;
+                    break;
+            }
+        }
+
+        private static void EnsureSketchSelected(IModelDoc2 doc, string sketchName)
+        {
+            if (string.IsNullOrWhiteSpace(sketchName)) return;
+            doc.ClearSelection2(true);
+            if (!SwConnectionManager.TrySelectByToken(doc, sketchName.Trim(), false, 0))
+                throw new InvalidOperationException("Could not select sketch: " + sketchName);
+        }
+
+        /// <summary>Extrudes a boss feature from sketchName by depthM (meters) with Blind/ThroughAll/ThroughAllBoth/MidPlane end condition.</summary>
+        public static IFeature ExtrudeBossM(
+            IModelDoc2 doc,
+            string sketchName,
+            double depthM,
+            string endCondition = "Blind",
+            bool reverseDir = false,
+            bool merge = true,
+            string name = null)
+        {
+            doc = doc ?? _ctxModel;
+            if (doc == null) throw new ArgumentNullException("doc");
+            EnsureSketchSelected(doc, sketchName);
+            ResolveExtrudeEndCondition(endCondition, out bool sd, out int ec1, out int ec2);
+
+            IFeature feat = doc.FeatureManager.FeatureExtrusion3(
+                sd, false, reverseDir, ec1, ec2,
+                depthM, depthM, false, false, false, false, 0.0, 0.0,
+                false, false, false, false, merge, true, true,
+                0, 0.0, false);
+            if (feat == null)
+                throw new InvalidOperationException("ExtrudeBoss failed for sketch: " + (sketchName ?? "<selected>"));
+            if (!string.IsNullOrWhiteSpace(name))
+            {
+                try { feat.Name = name.Trim(); } catch { }
+            }
+            return feat;
+        }
+
+        /// <summary>Extrudes a boss feature from sketchName by depthMm (mm) with Blind/ThroughAll/ThroughAllBoth/MidPlane end condition.</summary>
+        public static IFeature ExtrudeBossMm(
+            IModelDoc2 doc,
+            string sketchName,
+            double depthMm,
+            string endCondition = "Blind",
+            bool reverseDir = false,
+            bool merge = true,
+            string name = null)
+        {
+            return ExtrudeBossM(doc, sketchName, depthMm * 0.001, endCondition, reverseDir, merge, name);
+        }
+
+        /// <summary>Extrudes a boss feature from sketchName by depthIn (inches) with Blind/ThroughAll/ThroughAllBoth/MidPlane end condition.</summary>
+        public static IFeature ExtrudeBossIn(
+            IModelDoc2 doc,
+            string sketchName,
+            double depthIn,
+            string endCondition = "Blind",
+            bool reverseDir = false,
+            bool merge = true,
+            string name = null)
+        {
+            return ExtrudeBossM(doc, sketchName, depthIn * 0.0254, endCondition, reverseDir, merge, name);
+        }
+
+        /// <summary>Extrudes a cut feature from sketchName by depthM (meters) with Blind/ThroughAll/ThroughAllBoth/MidPlane end condition.</summary>
+        public static IFeature ExtrudeCutM(
+            IModelDoc2 doc,
+            string sketchName,
+            double depthM,
+            string endCondition = "Blind",
+            bool reverseDir = false,
+            string name = null)
+        {
+            doc = doc ?? _ctxModel;
+            if (doc == null) throw new ArgumentNullException("doc");
+            EnsureSketchSelected(doc, sketchName);
+            ResolveExtrudeEndCondition(endCondition, out bool sd, out int ec1, out int ec2);
+
+            IFeature feat = doc.FeatureManager.FeatureCut4(
+                sd, false, reverseDir, ec1, ec2,
+                depthM, depthM, false, false, false, false, 0.0, 0.0,
+                false, false, false, false, false, true, true, true, true, false,
+                0, 0.0, false, false);
+            if (feat == null)
+                throw new InvalidOperationException("ExtrudeCut failed for sketch: " + (sketchName ?? "<selected>"));
+            if (!string.IsNullOrWhiteSpace(name))
+            {
+                try { feat.Name = name.Trim(); } catch { }
+            }
+            return feat;
+        }
+
+        /// <summary>Extrudes a cut feature from sketchName by depthMm (mm) with Blind/ThroughAll/ThroughAllBoth/MidPlane end condition.</summary>
+        public static IFeature ExtrudeCutMm(
+            IModelDoc2 doc,
+            string sketchName,
+            double depthMm,
+            string endCondition = "Blind",
+            bool reverseDir = false,
+            string name = null)
+        {
+            return ExtrudeCutM(doc, sketchName, depthMm * 0.001, endCondition, reverseDir, name);
+        }
+
+        /// <summary>Extrudes a cut feature from sketchName by depthIn (inches) with Blind/ThroughAll/ThroughAllBoth/MidPlane end condition.</summary>
+        public static IFeature ExtrudeCutIn(
+            IModelDoc2 doc,
+            string sketchName,
+            double depthIn,
+            string endCondition = "Blind",
+            bool reverseDir = false,
+            string name = null)
+        {
+            return ExtrudeCutM(doc, sketchName, depthIn * 0.0254, endCondition, reverseDir, name);
+        }
+
+        private static void SelectTokensForEdgeFeature(IModelDoc2 doc, IEnumerable<string> edgeOrFaceTokens)
+        {
+            if (edgeOrFaceTokens == null) return;
+            List<string> tokens = new List<string>();
+            foreach (string t in edgeOrFaceTokens)
+            {
+                if (!string.IsNullOrWhiteSpace(t)) tokens.Add(t.Trim());
+            }
+            if (tokens.Count == 0) return;
+
+            doc.ClearSelection2(true);
+            for (int i = 0; i < tokens.Count; i++)
+            {
+                if (!SwConnectionManager.TrySelectByToken(doc, tokens[i], i > 0, 1))
+                    throw new InvalidOperationException("Could not select edge/face: " + tokens[i]);
+            }
+        }
+
+        /// <summary>Creates a constant-radius fillet of radiusMm (mm) on the given edge/face tokens (or current selection if null).</summary>
+        public static IFeature FilletMm(
+            IModelDoc2 doc,
+            IEnumerable<string> edgeOrFaceTokens,
+            double radiusMm,
+            bool tangentPropagation = true,
+            string name = null)
+        {
+            doc = doc ?? _ctxModel;
+            if (doc == null) throw new ArgumentNullException("doc");
+            SelectTokensForEdgeFeature(doc, edgeOrFaceTokens);
+
+            int opts = (int)swFeatureFilletOptions_e.swFeatureFilletUniformRadius;
+            if (tangentPropagation)
+                opts |= (int)swFeatureFilletOptions_e.swFeatureFilletPropagate;
+
+            IFeature feat = doc.FeatureManager.FeatureFillet3(
+                opts, radiusMm * 0.001, 0.0, 0.0, 0, 0, 0,
+                null, null, null, null, null, null, null) as IFeature;
+            if (feat == null)
+                throw new InvalidOperationException("FilletMm returned null.");
+            if (!string.IsNullOrWhiteSpace(name))
+            {
+                try { feat.Name = name.Trim(); } catch { }
+            }
+            return feat;
+        }
+
+        /// <summary>Creates a constant-radius fillet of radiusIn (inches) on the given edge/face tokens (or current selection if null).</summary>
+        public static IFeature FilletIn(
+            IModelDoc2 doc,
+            IEnumerable<string> edgeOrFaceTokens,
+            double radiusIn,
+            bool tangentPropagation = true,
+            string name = null)
+        {
+            return FilletMm(doc, edgeOrFaceTokens, radiusIn * 25.4, tangentPropagation, name);
+        }
+
+        /// <summary>Creates an angle-distance chamfer of distanceMm (mm) and angleDeg (degrees) on the given edge/face tokens.</summary>
+        public static IFeature ChamferMm(
+            IModelDoc2 doc,
+            IEnumerable<string> edgeOrFaceTokens,
+            double distanceMm,
+            double angleDeg = 45.0,
+            bool tangentPropagation = true,
+            string name = null)
+        {
+            doc = doc ?? _ctxModel;
+            if (doc == null) throw new ArgumentNullException("doc");
+            SelectTokensForEdgeFeature(doc, edgeOrFaceTokens);
+
+            int opts = tangentPropagation
+                ? (int)swFeatureChamferOption_e.swFeatureChamferTangentPropagation
+                : 0;
+            IFeature feat = doc.FeatureManager.InsertFeatureChamfer(
+                opts,
+                (int)swChamferType_e.swChamferAngleDistance,
+                distanceMm * 0.001,
+                angleDeg * (Math.PI / 180.0),
+                0.0, 0.0, 0.0, 0.0);
+            if (feat == null)
+                throw new InvalidOperationException("ChamferMm returned null.");
+            if (!string.IsNullOrWhiteSpace(name))
+            {
+                try { feat.Name = name.Trim(); } catch { }
+            }
+            return feat;
+        }
+
+        /// <summary>Creates an angle-distance chamfer of distanceIn (inches) and angleDeg (degrees) on the given edge/face tokens.</summary>
+        public static IFeature ChamferIn(
+            IModelDoc2 doc,
+            IEnumerable<string> edgeOrFaceTokens,
+            double distanceIn,
+            double angleDeg = 45.0,
+            bool tangentPropagation = true,
+            string name = null)
+        {
+            return ChamferMm(doc, edgeOrFaceTokens, distanceIn * 25.4, angleDeg, tangentPropagation, name);
+        }
+
+        /// <summary>Sets a SOLIDWORKS dimension equation or global variable ("name" = expr) using SOLIDWORKS equation syntax.</summary>
+        public static bool SetParam(IModelDoc2 doc, string name, string expr)
+        {
+            doc = doc ?? _ctxModel;
+            if (doc == null || string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(expr))
+                return false;
+            return UpsertDimensionEquation(doc, name, expr);
+        }
+
+        /// <summary>Sets a SOLIDWORKS dimension parameter (e.g. "D1@Sketch1") to valueMm (mm).</summary>
+        public static bool SetParamMm(IModelDoc2 doc, string dimName, double valueMm)
+        {
+            doc = doc ?? _ctxModel;
+            if (doc == null || string.IsNullOrWhiteSpace(dimName)) return false;
+            IDimension dim = doc.Parameter(dimName.Trim()) as IDimension;
+            if (dim == null) return false;
+            int rc = dim.SetSystemValue3(
+                valueMm * 0.001,
+                (int)swSetValueInConfiguration_e.swSetValue_InThisConfiguration,
+                null);
+            return rc == (int)swSetValueReturnStatus_e.swSetValue_Successful;
+        }
+
+        /// <summary>Sets a SOLIDWORKS dimension parameter (e.g. "D1@Sketch1") to valueIn (inches).</summary>
+        public static bool SetParamIn(IModelDoc2 doc, string dimName, double valueIn)
+        {
+            return SetParamMm(doc, dimName, valueIn * 25.4);
+        }
+
+        /// <summary>Gets a SOLIDWORKS dimension parameter system value (meters or radians), or null if not found.</summary>
+        public static double? GetParam(IModelDoc2 doc, string dimName)
+        {
+            doc = doc ?? _ctxModel;
+            if (doc == null || string.IsNullOrWhiteSpace(dimName)) return null;
+            IDimension dim = doc.Parameter(dimName.Trim()) as IDimension;
+            if (dim == null) return null;
+            object raw = dim.GetSystemValue3((int)swInConfigurationOpts_e.swThisConfiguration, null);
+            double[] arr = raw as double[];
+            if (arr != null && arr.Length > 0)
+                return arr[0];
+            return null;
+        }
+
+        /// <summary>Gets a SOLIDWORKS dimension parameter value in millimeters (mm), or null if not found.</summary>
+        public static double? GetParamMm(IModelDoc2 doc, string dimName)
+        {
+            double? m = GetParam(doc, dimName);
+            return m.HasValue ? m.Value * 1000.0 : (double?)null;
+        }
+
+        /// <summary>Rebuilds the document using EditRebuild3() (or ForceRebuild3(false) when force = true).</summary>
+        public static bool Rebuild(IModelDoc2 doc = null, bool force = false)
+        {
+            doc = doc ?? _ctxModel;
+            if (doc == null) return false;
+            return force ? doc.ForceRebuild3(false) : doc.EditRebuild3();
+        }
+    }
+
+    /// <summary>Fluent 2D sketch drawing scope with explicit mm/in/m units inside an active SOLIDWORKS sketch.</summary>
+    public sealed class SwSketchScope
+    {
+        /// <summary>The owning SOLIDWORKS document.</summary>
+        public IModelDoc2 Doc { get; private set; }
+
+        /// <summary>The active ISketchManager.</summary>
+        public ISketchManager SketchManager { get; private set; }
+
+        internal SwSketchScope(IModelDoc2 doc, ISketchManager sm)
+        {
+            Doc = doc;
+            SketchManager = sm;
+        }
+
+        /// <summary>Draws a 2D sketch line from (x1Mm, y1Mm) to (x2Mm, y2Mm) in millimeters.</summary>
+        public ISketchSegment LineMm(double x1Mm, double y1Mm, double x2Mm, double y2Mm, bool construction = false)
+        {
+            return LineM(x1Mm * 0.001, y1Mm * 0.001, x2Mm * 0.001, y2Mm * 0.001, construction);
+        }
+
+        /// <summary>Draws a 2D sketch line from (x1In, y1In) to (x2In, y2In) in inches.</summary>
+        public ISketchSegment LineIn(double x1In, double y1In, double x2In, double y2In, bool construction = false)
+        {
+            return LineM(x1In * 0.0254, y1In * 0.0254, x2In * 0.0254, y2In * 0.0254, construction);
+        }
+
+        /// <summary>Draws a 2D sketch line from (x1M, y1M) to (x2M, y2M) in meters.</summary>
+        public ISketchSegment LineM(double x1M, double y1M, double x2M, double y2M, bool construction = false)
+        {
+            ISketchSegment seg = SketchManager.CreateLine(x1M, y1M, 0.0, x2M, y2M, 0.0);
+            if (seg != null && construction) seg.ConstructionGeometry = true;
+            return seg;
+        }
+
+        /// <summary>Draws a 2D polyline from flat [x0, y0, x1, y1, ...] coordinates in millimeters.</summary>
+        public List<ISketchSegment> PolylineMm(double[] xyPairsMm, bool closed = false, bool construction = false)
+        {
+            List<ISketchSegment> segs = new List<ISketchSegment>();
+            if (xyPairsMm == null || xyPairsMm.Length < 4) return segs;
+            int count = xyPairsMm.Length / 2;
+            for (int i = 0; i < count - 1; i++)
+            {
+                segs.Add(LineMm(xyPairsMm[i * 2], xyPairsMm[i * 2 + 1], xyPairsMm[(i + 1) * 2], xyPairsMm[(i + 1) * 2 + 1], construction));
+            }
+            if (closed && count >= 3)
+            {
+                segs.Add(LineMm(xyPairsMm[(count - 1) * 2], xyPairsMm[(count - 1) * 2 + 1], xyPairsMm[0], xyPairsMm[1], construction));
+            }
+            return segs;
+        }
+
+        /// <summary>Draws a center rectangle centered at (cxMm, cyMm) with widthMm x heightMm in millimeters.</summary>
+        public object RectCenterMm(double cxMm, double cyMm, double widthMm, double heightMm)
+        {
+            double hw = 0.5 * Math.Abs(widthMm) * 0.001;
+            double hh = 0.5 * Math.Abs(heightMm) * 0.001;
+            double cx = cxMm * 0.001;
+            double cy = cyMm * 0.001;
+            return SketchManager.CreateCornerRectangleSafe(cx - hw, cy - hh, 0.0, cx + hw, cy + hh, 0.0);
+        }
+
+        /// <summary>Draws a corner rectangle from (x1Mm, y1Mm) to (x2Mm, y2Mm) in millimeters.</summary>
+        public object RectCornerMm(double x1Mm, double y1Mm, double x2Mm, double y2Mm)
+        {
+            return SketchManager.CreateCornerRectangleSafe(
+                x1Mm * 0.001, y1Mm * 0.001, 0.0,
+                x2Mm * 0.001, y2Mm * 0.001, 0.0);
+        }
+
+        /// <summary>Draws a circle centered at (cxMm, cyMm) with diameterMm in millimeters.</summary>
+        public ISketchSegment CircleMm(double cxMm, double cyMm, double diameterMm, bool construction = false)
+        {
+            ISketchSegment seg = SketchManager.CreateCircleByRadius(cxMm * 0.001, cyMm * 0.001, 0.0, 0.5 * diameterMm * 0.001);
+            if (seg != null && construction) seg.ConstructionGeometry = true;
+            return seg;
+        }
+
+        /// <summary>Draws a 3-point arc from (x1Mm, y1Mm) to (x2Mm, y2Mm) passing through (xmMm, ymMm) in millimeters.</summary>
+        public ISketchSegment Arc3PtMm(double x1Mm, double y1Mm, double x2Mm, double y2Mm, double xmMm, double ymMm, bool construction = false)
+        {
+            ISketchSegment seg = SketchManager.Create3PointArc(
+                x1Mm * 0.001, y1Mm * 0.001, 0.0,
+                x2Mm * 0.001, y2Mm * 0.001, 0.0,
+                xmMm * 0.001, ymMm * 0.001, 0.0);
+            if (seg != null && construction) seg.ConstructionGeometry = true;
+            return seg;
+        }
+
+        /// <summary>Draws a safe 2D slot between (x1Mm, y1Mm) and (x2Mm, y2Mm) with widthMm in millimeters.</summary>
+        public int SlotMm(double x1Mm, double y1Mm, double x2Mm, double y2Mm, double widthMm, bool fullLength = false, bool construction = false)
+        {
+            return SwHelper.CreateSlot2D(
+                SketchManager,
+                x1Mm * 0.001, y1Mm * 0.001,
+                x2Mm * 0.001, y2Mm * 0.001,
+                widthMm * 0.001,
+                fullLength, construction);
+        }
+
+        /// <summary>Adds a sketch dimension (valueMm in mm, or degrees if angular) and returns its Dim@Sketch ref.</summary>
+        public string Dim(
+            object entityA,
+            object entityB = null,
+            string dimType = "linear",
+            double? valueMm = null,
+            string name = null,
+            string expression = null)
+        {
+            double? sysVal = null;
+            if (valueMm.HasValue)
+            {
+                string kind = (dimType ?? "linear").Trim().ToLowerInvariant();
+                sysVal = (kind == "angular" || kind == "angle")
+                    ? valueMm.Value * (Math.PI / 180.0)
+                    : valueMm.Value * 0.001;
+            }
+            return SwHelper.AddSketchDimension(Doc, entityA, entityB, dimType, sysVal, name, expression);
         }
     }
 }

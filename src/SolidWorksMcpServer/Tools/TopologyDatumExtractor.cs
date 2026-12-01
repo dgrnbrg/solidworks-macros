@@ -15,12 +15,12 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_inspect_model_summary",
-                Description = "Return tight 3D bounding box, bodies/components, mass (enabled by default for parts and <=30-component assemblies when requested), volume, surface area, CoG, and document unit system.",
+                Description = "Return 3D bounding box, bodies/components, mass properties (parts default true, assemblies default false), and units.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "target_doc", JsonHelper.Prop("string", "Optional document title/path.") },
-                    { "units", JsonHelper.Prop("string", "Output units: mm, in, or m (defaults to active doc units).") },
-                    { "include_mass_properties", JsonHelper.Prop("boolean", "Compute IMassProperty2 metrics (defaults to true for parts, false for assemblies to avoid slow rebuilds on >30-component assemblies).") }
+                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") },
+                    { "units", JsonHelper.Prop("string", "Units: mm, in, or m.") },
+                    { "include_mass_properties", JsonHelper.Prop("boolean", "Compute IMassProperty2 metrics (parts default true, assemblies default false).") }
                 }),
                 Handler = args => HandleModelSummary(swMgr, args)
             });
@@ -28,11 +28,12 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_inspect_feature_tree",
-                Description = "Inspect FeatureManager Design Tree features, parent/child dependencies, sketch constraint states (-)/(+), and rebuild errors.",
+                Description = "Inspect FeatureManager tree features, sketch constraint states, and rebuild errors (compact summary by default).",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "target_doc", JsonHelper.Prop("string", "Optional document title/path.") },
-                    { "include_subfeatures", JsonHelper.Prop("boolean", "Include absorbed sub-features/sketches (skipped on assembly component Reference items for speed).", true) }
+                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") },
+                    { "include_subfeatures", JsonHelper.Prop("boolean", "Include sub-features/sketches.", true) }, // skipped on assembly component Reference items for speed
+                    { "summary_only", JsonHelper.Prop("boolean", "Return compact summary instead of full feature list.", true) }
                 }),
                 Handler = args => HandleInspectTree(swMgr, args)
             });
@@ -40,15 +41,16 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_inspect_topology_datums",
-                Description = "Extract planar mounting faces, cylindrical holes/bosses, coplanar bolt-hole patterns, and KiCad PCB connector/board outlines from any SLDPRT or STEP import.",
+                Description = "Extract planar mounting faces, cylindrical holes/bosses, hole patterns, and PCB outlines (compact summary by default).",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "target_doc", JsonHelper.Prop("string", "Optional document title/path.") },
-                    { "units", JsonHelper.Prop("string", "Output units: mm or in.") },
+                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") },
+                    { "units", JsonHelper.Prop("string", "Units: mm or in.") },
                     { "extract_planar_datums", JsonHelper.Prop("boolean", "Rank largest planar datum faces.", true) },
                     { "extract_hole_patterns", JsonHelper.Prop("boolean", "Group cylindrical holes and bolt patterns.", true) },
-                    { "pcb_mode", JsonHelper.Prop("boolean", "Extract KiCad PCB outline, FR4 thickness, mounting holes, and top/bottom component heights.", false) },
-                    { "max_faces", JsonHelper.Prop("integer", "Maximum planar faces to return.", 25) }
+                    { "pcb_mode", JsonHelper.Prop("boolean", "Extract KiCad PCB outline and mounting holes.", false) },
+                    { "max_faces", JsonHelper.Prop("integer", "Max planar faces to return.", 25) },
+                    { "summary_only", JsonHelper.Prop("boolean", "Return compact top-N summary instead of all faces/holes.", true) }
                 }),
                 Handler = args => HandleInspectTopology(swMgr, args)
             });
@@ -56,18 +58,18 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_inspect_assembly_joints",
-                Description = "Scan an assembly (.SLDASM) in global coordinates to pair coaxial holes across parts into joint stacks (including subassembly boundaries, countersinks, and counterbores), detect existing fasteners, measure radial boss & bidirectional axial clearances, and recommend McMaster recipes (18-8 Stainless Steel default).",
+                Description = "Scan an assembly in global coords to pair coaxial holes into joint stacks, check clearances, and recommend McMaster hardware.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "target_doc", JsonHelper.Prop("string", "Optional assembly title/path.") },
-                    { "units", JsonHelper.Prop("string", "Output units: mm or in.") },
-                    { "nut_style", JsonHelper.Prop("string", "Through-bolted nut configuration: nylock, hex_nut (single nut), or jam_nut_stack (hex nut + jam nut).", "nylock", new[] { "nylock", "hex_nut", "jam_nut_stack" }) },
-                    { "material", JsonHelper.Prop("string", "Preferred fastener material (defaults to 18-8 Stainless Steel; e.g. '316 Stainless Steel', 'Black-Oxide Alloy Steel', 'Brass', 'Zinc-Plated Steel').", "18-8 Stainless Steel") },
-                    { "max_hole_diameter_mm", JsonHelper.Prop("number", "Maximum cylindrical hole diameter in mm to treat as a candidate fastener hole.", 16.0) },
-                    { "include_single_component_holes", JsonHelper.Prop("boolean", "Also return isolated holes that only pass through a single component.", false) },
-                    { "top_level_only", JsonHelper.Prop("boolean", "Keep true for fast top-level + boundary scans (setting false requires include_components subset filter).", true) },
-                    { "include_subassembly_boundary_joints", JsonHelper.Prop("boolean", "When top_level_only is true, also scan subassembly leaf components touching top-level parts so boundary joints are detected without deep internal recursion.", true) },
-                    { "include_components", JsonHelper.ArrayProp("string", "Optional subset of component names/paths/patterns (including nested subassembly components) to scope joint scanning.") }
+                    { "target_doc", JsonHelper.Prop("string", "Assembly title/path.") },
+                    { "units", JsonHelper.Prop("string", "Units: mm or in.") },
+                    { "nut_style", JsonHelper.Prop("string", "Through-bolted nut style.", "nylock", new[] { "nylock", "hex_nut", "jam_nut_stack" }) },
+                    { "material", JsonHelper.Prop("string", "Preferred fastener material.", "18-8 Stainless Steel") },
+                    { "max_hole_diameter_mm", JsonHelper.Prop("number", "Max hole diameter (mm) to scan.", 16.0) },
+                    { "include_single_component_holes", JsonHelper.Prop("boolean", "Include isolated single-part holes.", false) },
+                    { "top_level_only", JsonHelper.Prop("boolean", "Fast top-level + boundary scan (false requires include_components).", true) },
+                    { "include_subassembly_boundary_joints", JsonHelper.Prop("boolean", "Scan subassembly boundary joints when top_level_only is true.", true) },
+                    { "include_components", JsonHelper.ArrayProp("string", "Subset of component names/paths/patterns.") }
                 }),
                 Handler = args => AssemblyJointAnalyzer.InspectAssemblyJoints(swMgr, args)
             });
@@ -75,18 +77,18 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_measure_clearance",
-                Description = "Run fast subset assembly interference detection (requires include_components when measuring interference) with component-pair grouping and thread vs collision classification; or measure minimum distance between entity_a and entity_b.",
+                Description = "Run subset assembly interference detection (requires include_components) or measure min distance between entity_a and entity_b.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "target_doc", JsonHelper.Prop("string", "Optional document title/path.") },
-                    { "entity_a", JsonHelper.Prop("string", "Optional first entity token/name/comp selector for ClosestDistance.") },
-                    { "entity_b", JsonHelper.Prop("string", "Optional second entity token/name/comp selector for ClosestDistance.") },
-                    { "include_components", JsonHelper.ArrayProp("string", "Subset of 2 to 40 component names/paths/patterns (supports nested paths and trailing * prefix wildcard) to pre-select into InterferenceDetectionManager. Unfiltered all-to-all interference checks are disabled.") },
-                    { "ignore_pairs", JsonHelper.ArrayProp("object", "Optional [{component_a, component_b}] component pairs to ignore (e.g. actuated switch feelers or known contacts).") },
-                    { "units", JsonHelper.Prop("string", "Output units: mm or in.") },
-                    { "exclude_expected_thread_engagements", JsonHelper.Prop("boolean", "Filter out expected bolt-to-nut / tapped-hole thread overlaps and return only unexpected collisions.", false) },
-                    { "exclude_same_subassembly_pairs", JsonHelper.Prop("boolean", "Skip internal component pairs within the same subassembly when checking cross-component clearance (default true).", true) },
-                    { "group_by_pair", JsonHelper.Prop("boolean", "Group interferences by component pair type and reason for a compact summary (default true).", true) }
+                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") },
+                    { "entity_a", JsonHelper.Prop("string", "First entity selector for ClosestDistance.") },
+                    { "entity_b", JsonHelper.Prop("string", "Second entity selector for ClosestDistance.") },
+                    { "include_components", JsonHelper.ArrayProp("string", "Subset of 2-40 component names/paths/patterns for interference check.") },
+                    { "ignore_pairs", JsonHelper.ArrayProp("object", "Pairs [{component_a, component_b}] to ignore.") },
+                    { "units", JsonHelper.Prop("string", "Units: mm or in.") },
+                    { "exclude_expected_thread_engagements", JsonHelper.Prop("boolean", "Filter out expected thread overlaps.", false) },
+                    { "exclude_same_subassembly_pairs", JsonHelper.Prop("boolean", "Skip pairs within the same subassembly.", true) },
+                    { "group_by_pair", JsonHelper.Prop("boolean", "Group interferences by component pair.", true) }
                 }),
                 Handler = args => HandleMeasureClearance(swMgr, args)
             });
@@ -209,9 +211,10 @@ namespace SolidWorksMcpServer.Tools
         {
             IModelDoc2 doc = swMgr.RequireModel(JsonHelper.GetString(args, "target_doc"));
             bool includeSubs = JsonHelper.GetBool(args, "include_subfeatures", true);
+            bool summaryOnly = JsonHelper.GetBool(args, "summary_only", true);
             bool isAssy = doc is IAssemblyDoc;
 
-            List<object> featuresOut = new List<object>();
+            List<Dictionary<string, object>> featuresOut = new List<Dictionary<string, object>>();
             HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             IFeature feat = doc.FirstFeature() as IFeature;
@@ -236,6 +239,49 @@ namespace SolidWorksMcpServer.Tools
                 feat = feat.GetNextFeature() as IFeature;
             }
 
+            if (summaryOnly)
+            {
+                int errorCount = 0;
+                int warningCount = 0;
+                int suppressedCount = 0;
+                List<object> errorFeatures = new List<object>();
+                List<object> topFeatures = new List<object>();
+
+                foreach (Dictionary<string, object> entry in featuresOut)
+                {
+                    int errCode = JsonHelper.GetInt(entry, "error_code", 0);
+                    bool isWarn = JsonHelper.GetBool(entry, "is_warning", false);
+                    bool sup = JsonHelper.GetBool(entry, "suppressed", false);
+                    if (sup) suppressedCount++;
+                    if (errCode != 0)
+                    {
+                        if (isWarn) warningCount++;
+                        else errorCount++;
+                        if (errorFeatures.Count < 10)
+                            errorFeatures.Add(new { name = JsonHelper.GetString(entry, "name"), type = JsonHelper.GetString(entry, "type"), error_code = errCode, is_warning = isWarn });
+                    }
+                    bool isSub = JsonHelper.GetBool(entry, "is_subfeature", false);
+                    string t = JsonHelper.GetString(entry, "type", string.Empty);
+                    if (!isSub && !t.EndsWith("Folder", StringComparison.OrdinalIgnoreCase) && topFeatures.Count < 15)
+                    {
+                        topFeatures.Add(new { name = JsonHelper.GetString(entry, "name"), type = t, suppressed = sup });
+                    }
+                }
+
+                return McpToolResult.JsonText(new
+                {
+                    title = doc.GetTitle(),
+                    summary_only = true,
+                    feature_count = featuresOut.Count,
+                    error_count = errorCount,
+                    warning_count = warningCount,
+                    suppressed_count = suppressedCount,
+                    errors = errorFeatures,
+                    top_features = topFeatures,
+                    sketch_health = SwHelper.BuildSketchHealthSummary(doc)
+                });
+            }
+
             return McpToolResult.JsonText(new
             {
                 title = doc.GetTitle(),
@@ -245,7 +291,7 @@ namespace SolidWorksMcpServer.Tools
             });
         }
 
-        private static void AddFeatureEntry(IFeature feat, int order, bool isSub, bool skipParents, HashSet<string> seen, List<object> list)
+        private static void AddFeatureEntry(IFeature feat, int order, bool isSub, bool skipParents, HashSet<string> seen, List<Dictionary<string, object>> list)
         {
             if (feat == null || !seen.Add(feat.Name + "|" + isSub))
                 return;
@@ -271,19 +317,19 @@ namespace SolidWorksMcpServer.Tools
 
             int errCode = feat.GetErrorCode2(out bool isWarn);
 
-            list.Add(new
+            list.Add(new Dictionary<string, object>
             {
-                order = order,
-                name = feat.Name,
-                type = typeName,
-                is_subfeature = isSub,
-                suppressed = feat.IsSuppressed(),
-                sketch_constrained_status = constraintStatus,
-                sketch_constrained_status_label = isSketch ? SwHelper.GetConstrainedStatusLabel(constraintStatus) : null,
-                is_fully_constrained = isSketch ? (bool?)(constraintStatus == (int)swConstrainedStatus_e.swFullyConstrained) : null,
-                parents = parents,
-                error_code = errCode,
-                is_warning = isWarn
+                { "order", order },
+                { "name", feat.Name },
+                { "type", typeName },
+                { "is_subfeature", isSub },
+                { "suppressed", feat.IsSuppressed() },
+                { "sketch_constrained_status", constraintStatus },
+                { "sketch_constrained_status_label", isSketch ? SwHelper.GetConstrainedStatusLabel(constraintStatus) : null },
+                { "is_fully_constrained", isSketch ? (bool?)(constraintStatus == (int)swConstrainedStatus_e.swFullyConstrained) : null },
+                { "parents", parents },
+                { "error_code", errCode },
+                { "is_warning", isWarn }
             });
         }
 
@@ -304,6 +350,7 @@ namespace SolidWorksMcpServer.Tools
             bool wantPlanes = JsonHelper.GetBool(args, "extract_planar_datums", true);
             bool wantHoles = JsonHelper.GetBool(args, "extract_hole_patterns", true);
             bool pcbMode = JsonHelper.GetBool(args, "pcb_mode", false);
+            bool summaryOnly = JsonHelper.GetBool(args, "summary_only", true);
             int maxFaces = JsonHelper.GetInt(args, "max_faces", 25);
 
             if (!(doc is IPartDoc part))
@@ -480,6 +527,23 @@ namespace SolidWorksMcpServer.Tools
                     detected_mounting_hole_patterns = holePatterns,
                     largest_planar_faces = planarFaces.Count > 4 ? planarFaces.GetRange(0, 4) : planarFaces
                 };
+            }
+
+            if (summaryOnly)
+            {
+                return McpToolResult.JsonText(new
+                {
+                    units = units,
+                    summary_only = true,
+                    body_count = bodies.Length,
+                    planar_datum_count = planarFaces.Count,
+                    cylindrical_hole_count = holesOut.Count,
+                    cylindrical_boss_count = cylBosses.Count,
+                    planar_datums = planarFaces.Count > 5 ? planarFaces.GetRange(0, 5) : planarFaces,
+                    cylindrical_holes = holesOut.Count > 10 ? holesOut.GetRange(0, 10) : holesOut,
+                    hole_patterns = holePatterns,
+                    pcb_summary = pcbSummary
+                });
             }
 
             return McpToolResult.JsonText(new

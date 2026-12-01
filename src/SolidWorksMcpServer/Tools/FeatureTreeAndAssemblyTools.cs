@@ -17,15 +17,15 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_organize_feature_tree",
-                Description = "Semantically rename generic features/sketches, reorder independent reference/DFM features safely along the parent/child DAG, automatically fully define under-defined (-) sketches, group stages into folders, and verify mass-property equivalence with auto-rollback.",
+                Description = "Rename features/sketches semantically, reorder cosmetic features, fully define (-) sketches, group folders, and verify mass equivalence.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "rename_semantically", JsonHelper.Prop("boolean", "Rename Boss-Extrude/Cut-Extrude/Sketch features semantically.", true) },
-                    { "reorder_dag", JsonHelper.Prop("boolean", "Move cosmetic fillets/chamfers late in the tree safely.", true) },
-                    { "fix_underdefined_sketches", JsonHelper.Prop("boolean", "Automatically run FullyDefineSketch on any under-defined (-) 2D sketches while preserving part mass/volume.", true) },
-                    { "group_folders", JsonHelper.Prop("boolean", "Group contiguous features into FeatureManager stage folders.", false) },
-                    { "verify_mass_equivalence", JsonHelper.Prop("boolean", "Verify before/after volume & CoG match within 0.001% (rolls back on drift).", true) },
-                    { "target_doc", JsonHelper.Prop("string", "Optional document title/path.") }
+                    { "rename_semantically", JsonHelper.Prop("boolean", "Rename features semantically.", true) },
+                    { "reorder_dag", JsonHelper.Prop("boolean", "Move cosmetic fillets/chamfers late.", true) },
+                    { "fix_underdefined_sketches", JsonHelper.Prop("boolean", "Fully define (-) sketches.", true) },
+                    { "group_folders", JsonHelper.Prop("boolean", "Group features into folders.", false) },
+                    { "verify_mass_equivalence", JsonHelper.Prop("boolean", "Rollback on >0.001% mass drift.", true) },
+                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") }
                 }),
                 Handler = args => HandleOrganizeTree(swMgr, args)
             });
@@ -33,13 +33,13 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_refactor_to_shared_equations",
-                Description = "Scan dimensions for common shop stock thicknesses (3/4, 1/2, 1/4 ply, 1/2 Corian, SendCutSend gauges) and thickness+tolerance gaps, write shared external equations.txt, and link document equations.",
+                Description = "Scan dimensions for shop stock thicknesses/clearances, write equations.txt, and link equations.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "equations_txt_path", JsonHelper.Prop("string", "Path for shared equations.txt (defaults next to model).") },
-                    { "include_wood_ply_defaults", JsonHelper.Prop("boolean", "Include standard plywood actual thicknesses & glue clearance globals.", true) },
-                    { "include_3dp_defaults", JsonHelper.Prop("boolean", "Include 0.4mm nozzle wall & slip-fit clearance globals.", false) },
-                    { "target_doc", JsonHelper.Prop("string", "Optional document title/path.") }
+                    { "equations_txt_path", JsonHelper.Prop("string", "Path for equations.txt.") },
+                    { "include_wood_ply_defaults", JsonHelper.Prop("boolean", "Include plywood/glue globals.", true) },
+                    { "include_3dp_defaults", JsonHelper.Prop("boolean", "Include 3DP nozzle/slip globals.", false) },
+                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") }
                 }),
                 Handler = args => HandleRefactorEquations(swMgr, args)
             });
@@ -47,13 +47,13 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_split_multibody_to_assembly",
-                Description = "Break a multibody SLDPRT into individual component SLDPRTs and a mated SLDASM using either master_derived (Save Bodies) or independent_shared_equations_mated dependencies.",
+                Description = "Split a multibody SLDPRT into part SLDPRTs and a mated SLDASM.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "output_dir", JsonHelper.Prop("string", "Directory where split part SLDPRTs and SLDASM will be saved.") },
-                    { "assembly_name", JsonHelper.Prop("string", "Output assembly name (without .SLDASM).", "Split_Assembly") },
-                    { "dependency_strategy", JsonHelper.Prop("string", "master_derived or independent_shared_equations_mated.", "master_derived", new[] { "master_derived", "independent_shared_equations_mated" }) },
-                    { "target_doc", JsonHelper.Prop("string", "Optional multibody part title/path.") }
+                    { "output_dir", JsonHelper.Prop("string", "Output directory.") },
+                    { "assembly_name", JsonHelper.Prop("string", "Assembly name (no .SLDASM).", "Split_Assembly") },
+                    { "dependency_strategy", JsonHelper.Prop("string", "Dependency mode.", "master_derived", new[] { "master_derived", "independent_shared_equations_mated" }) },
+                    { "target_doc", JsonHelper.Prop("string", "Multibody part title/path.") }
                 }, "output_dir"),
                 Handler = args => HandleSplitMultibody(swMgr, args)
             });
@@ -61,30 +61,30 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_manage_assembly_components",
-                Description = "Manage assembly component lifecycle, BOM exclusion/custom properties, and constraints: insert, replace, delete, delete_mates, transform pose, mate (supports geometric face/plane/principal_planes selectors), fix/float, move_to_folder, configure_bom_and_properties (batch ExcludeFromBOM & custom properties like BOM_Desc / BOM_Role without manual part opening), atomic pose_and_mate_batch / batch operations, and swap_fastener_and_insert_spacer with a single EditRebuild3() at the end.",
+                Description = "Manage assembly components, BOM/properties, poses, mates, and batched/spacer-swap operations in one rebuild.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "action", JsonHelper.Prop("string", "Operation to perform.", "transform", new[] { "insert", "replace", "delete", "delete_mates", "transform", "mate", "fix", "float", "move_to_folder", "configure_bom_and_properties", "batch", "pose_and_mate_batch", "swap_fastener_and_insert_spacer" }) },
-                    { "component_names", JsonHelper.ArrayProp("string", "Target component instance names/paths in the assembly (prefix '@top:' or '/' for strict top-level only).") },
-                    { "exclude_from_bom", JsonHelper.Prop("boolean", "Optional ExcludeFromBOM flag applied to component_names or newly inserted components.") },
-                    { "exclude_from_bom_components", JsonHelper.ArrayProp("string", "Component names/prefixes to mark ExcludeFromBOM = true (e.g. reference valve/context parts).") },
-                    { "include_in_bom_components", JsonHelper.ArrayProp("string", "Component names/prefixes to mark ExcludeFromBOM = false.") },
-                    { "component_properties", JsonHelper.ArrayProp("object", "Batch custom-property and BOM exclusion definitions: [{component_name, component_names, part_path, exclude_from_bom, configuration_specific, save_part, properties:{BOM_Desc, BOM_Role, PartNumber, Description, Material, ...}}].") },
-                    { "mate_names", JsonHelper.ArrayProp("string", "Explicit mate feature names to delete for action='delete_mates'.") },
-                    { "mate_type_filter", JsonHelper.Prop("string", "Optional mate type filter for delete_mates on component_names (e.g. coincident, concentric, distance, angle, parallel, perpendicular).") },
-                    { "top_level_only", JsonHelper.Prop("boolean", "For action='delete_mates' by bare component_names, match top-level component entities rather than subassembly paths.", true) },
-                    { "operations", JsonHelper.ArrayProp("object", "Ordered sub-operation dictionaries [{action, ...}] for action='batch' executed inside one EditRebuild3() transaction.") },
-                    { "pose_and_mate_items", JsonHelper.ArrayProp("object", "Items for action='pose_and_mate_batch': [{component_name, release_mates, mate_type_filter, unfix, position, ex, ey, ez, axis, local_axis, mate_to_principal_planes, target_ref_component, mate_specs, fix, exclude_from_bom}].") },
-                    { "swap_spec", JsonHelper.Prop("object", "Atomic spacer-insertion & fastener-swap spec: {delete_components, release_coincident_components, spacer_part_path, spacer_placements, spacer_mate_specs, spacer_folder_name, remate_specs, new_fastener_part_path, ensure_fastener_axis, new_fastener_placements, new_fastener_mate_specs, hardware_folder_name}.") },
-                    { "part_path", JsonHelper.Prop("string", "Full .SLDPRT path for insert or replace actions.") },
-                    { "placements", JsonHelper.ArrayProp("object", "Pose transforms: [{component_name, position:[x,y,z], axis:[ax,ay,az], local_axis:[0,1,0], ex:[x,y,z], ey:[x,y,z], ez:[x,y,z], local_bearing_offset_mm, clock_angle_deg}].") },
-                    { "mate_specs", JsonHelper.ArrayProp("object", "Mates to create: [{entity_a, entity_b, entity_a_spec, entity_b_spec, component_name, target_ref_component, mate_type, alignment, flip, distance, angle_deg, lock_rotation}].") },
-                    { "folder_name", JsonHelper.Prop("string", "FeatureManager folder name for insert or move_to_folder.", "McMaster Hardware") },
-                    { "ensure_fastener_axis", JsonHelper.Prop("boolean", "Ensure 'Fastener_Axis' reference axis exists when pre-warming part_path.", false) },
-                    { "replace_all_instances", JsonHelper.Prop("boolean", "Replace all instances when action='replace'.", false) },
-                    { "check_mate_health", JsonHelper.Prop("boolean", "Attach fast top-level mate_health summary (<5ms).", true) },
-                    { "units", JsonHelper.Prop("string", "Coordinate units: mm or in (defaults to active doc units).") },
-                    { "target_doc", JsonHelper.Prop("string", "Optional assembly title/path.") }
+                    { "action", JsonHelper.Prop("string", "Operation.", "transform", new[] { "insert", "replace", "delete", "delete_mates", "transform", "mate", "fix", "float", "move_to_folder", "configure_bom_and_properties", "batch", "pose_and_mate_batch", "swap_fastener_and_insert_spacer" }) },
+                    { "component_names", JsonHelper.ArrayProp("string", "Target component names/paths ('@top:' or '/' for top-level).") },
+                    { "exclude_from_bom", JsonHelper.Prop("boolean", "Set ExcludeFromBOM flag.") },
+                    { "exclude_from_bom_components", JsonHelper.ArrayProp("string", "Components to mark ExcludeFromBOM=true.") },
+                    { "include_in_bom_components", JsonHelper.ArrayProp("string", "Components to mark ExcludeFromBOM=false.") },
+                    { "component_properties", JsonHelper.ArrayProp("object", "Batch props/BOM: [{component_name, component_names, part_path, exclude_from_bom, configuration_specific, save_part, properties:{...}}].") },
+                    { "mate_names", JsonHelper.ArrayProp("string", "Mate names for delete_mates.") },
+                    { "mate_type_filter", JsonHelper.Prop("string", "Mate type filter for delete_mates.") },
+                    { "top_level_only", JsonHelper.Prop("boolean", "Match top-level entities for delete_mates.", true) },
+                    { "operations", JsonHelper.ArrayProp("object", "Sub-operations [{action, ...}] for action='batch'.") },
+                    { "pose_and_mate_items", JsonHelper.ArrayProp("object", "Items for pose_and_mate_batch: [{component_name, release_mates, mate_type_filter, unfix, position, ex, ey, ez, axis, local_axis, mate_to_principal_planes, target_ref_component, mate_specs, fix, exclude_from_bom}].") },
+                    { "swap_spec", JsonHelper.Prop("object", "Spec for swap_fastener_and_insert_spacer: {delete_components, release_coincident_components, spacer_part_path, spacer_placements, spacer_mate_specs, spacer_folder_name, remate_specs, new_fastener_part_path, ensure_fastener_axis, new_fastener_placements, new_fastener_mate_specs, hardware_folder_name}.") },
+                    { "part_path", JsonHelper.Prop("string", ".SLDPRT path for insert/replace.") },
+                    { "placements", JsonHelper.ArrayProp("object", "Poses: [{component_name, position:[x,y,z], axis:[ax,ay,az], local_axis, ex, ey, ez, local_bearing_offset_mm, clock_angle_deg}].") },
+                    { "mate_specs", JsonHelper.ArrayProp("object", "Mates: [{entity_a, entity_b, entity_a_spec, entity_b_spec, component_name, target_ref_component, mate_type, alignment, flip, distance, angle_deg, lock_rotation}].") },
+                    { "folder_name", JsonHelper.Prop("string", "FeatureManager folder name.", "McMaster Hardware") },
+                    { "ensure_fastener_axis", JsonHelper.Prop("boolean", "Ensure Fastener_Axis on part_path.", false) },
+                    { "replace_all_instances", JsonHelper.Prop("boolean", "Replace all instances.", false) },
+                    { "check_mate_health", JsonHelper.Prop("boolean", "Include mate_health summary.", true) },
+                    { "units", JsonHelper.Prop("string", "Units: mm or in.") },
+                    { "target_doc", JsonHelper.Prop("string", "Assembly title/path.") }
                 }, "action"),
                 Handler = args => HandleManageAssemblyComponents(swMgr, args)
             });
@@ -92,14 +92,14 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_audit_assembly_mates",
-                Description = "Fast, folder-safe audit of assembly mate health across the active assembly and loaded subassemblies. Detects EVERY red (error) and yellow (warning) mate, pinpoints dangling mate entities and affected components, captures non-mate rebuild warnings/errors via GetWhatsWrong, and suggests fixes. Call before saving or finishing any assembly work; never leave yellow or red mates.",
+                Description = "Audit assembly/subassembly mate health for red/yellow mates, dangling entities, and rebuild errors.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "include_subassemblies", JsonHelper.Prop("boolean", "Also audit loaded resolved subassemblies recursively.", true) },
-                    { "include_feature_errors", JsonHelper.Prop("boolean", "Also capture non-mate feature/sketch red/yellow issues via GetWhatsWrong.", true) },
-                    { "include_suppressed", JsonHelper.Prop("boolean", "Include suppressed mates that report error codes.", false) },
-                    { "rebuild_first", JsonHelper.Prop("boolean", "Run a fast EditRebuild3() before auditing mate states.", false) },
-                    { "target_doc", JsonHelper.Prop("string", "Optional assembly title/path.") }
+                    { "include_subassemblies", JsonHelper.Prop("boolean", "Audit loaded subassemblies.", true) },
+                    { "include_feature_errors", JsonHelper.Prop("boolean", "Include non-mate feature/sketch errors.", true) },
+                    { "include_suppressed", JsonHelper.Prop("boolean", "Include suppressed mates with errors.", false) },
+                    { "rebuild_first", JsonHelper.Prop("boolean", "Rebuild before auditing.", false) },
+                    { "target_doc", JsonHelper.Prop("string", "Assembly title/path.") }
                 }),
                 Handler = args => HandleAuditAssemblyMates(swMgr, args)
             });

@@ -13,6 +13,36 @@ namespace SolidWorksMcpServer
             if (TryHandle3dxCliArgs(args, out int cliExitCode))
                 return cliExitCode;
 
+            bool workerDaemonMode = HasArg(args, "--worker-daemon");
+            if (workerDaemonMode)
+            {
+                string pipeName = GetArgValue(args, "--pipe");
+                OleMessageFilter.Register();
+                try
+                {
+                    McpStdioHost host = new McpStdioHost();
+                    SwConnectionManager swMgr = new SwConnectionManager();
+                    ShopCatalogService catalog = new ShopCatalogService();
+                    RegisterAllTools(host, swMgr, catalog);
+                    RoslynDiskCache.PrewarmReferencesAsync();
+
+                    McpStdioHost.Log(string.Format("SolidWorksMcpServer --worker-daemon started (PID={0}, pipe={1}, {2} tools).",
+                        System.Diagnostics.Process.GetCurrentProcess().Id, pipeName, host.GetTools().Count));
+
+                    McpSupervisorHost.RunWorkerDaemon(host, pipeName);
+                    return 0;
+                }
+                catch (Exception ex)
+                {
+                    McpStdioHost.Log("Fatal SolidWorksMcpServer --worker-daemon error: " + ex);
+                    return 1;
+                }
+                finally
+                {
+                    OleMessageFilter.Revoke();
+                }
+            }
+
             bool workerMode = HasArg(args, "--worker");
             if (workerMode)
             {
@@ -23,6 +53,7 @@ namespace SolidWorksMcpServer
                     SwConnectionManager swMgr = new SwConnectionManager();
                     ShopCatalogService catalog = new ShopCatalogService();
                     RegisterAllTools(host, swMgr, catalog);
+                    RoslynDiskCache.PrewarmReferencesAsync();
 
                     McpStdioHost.Log(string.Format("SolidWorksMcpServer --worker started (PID={0}, {1} tools).",
                         System.Diagnostics.Process.GetCurrentProcess().Id, host.GetTools().Count));
@@ -74,6 +105,7 @@ namespace SolidWorksMcpServer
             DfmAuditAndFabricationTools.Register(host, swMgr, catalog);
             KinematicsAndRoutingTools.Register(host, swMgr);
             DynamicCSharpTool.Register(host, swMgr);
+            SwHelperInspectorTool.Register(host);
         }
 
         private static bool HasArg(string[] args, string flag)
@@ -85,6 +117,17 @@ namespace SolidWorksMcpServer
                     return true;
             }
             return false;
+        }
+
+        private static string GetArgValue(string[] args, string flag)
+        {
+            if (args == null) return null;
+            for (int i = 0; i < args.Length - 1; i++)
+            {
+                if (string.Equals((args[i] ?? string.Empty).Trim(), flag, StringComparison.OrdinalIgnoreCase))
+                    return args[i + 1];
+            }
+            return null;
         }
 
         private static bool TryHandle3dxCliArgs(string[] args, out int exitCode)

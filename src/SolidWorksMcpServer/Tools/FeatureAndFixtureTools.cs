@@ -18,28 +18,28 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_extrude_boss_or_cut",
-                Description = "Extrude a boss or cut from a named sketch (or inline 'sketch' / batch 'operations' array), with optional signed start_offset and automatic single-direction flip fallback on cuts.",
+                Description = "Extrude a boss or cut from a sketch (or inline 'sketch' / batch 'operations').",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "sketch_name", JsonHelper.Prop("string", "Sketch feature name (or omit when using operations batch).") },
-                    { "sketch", JsonHelper.Prop("object", "Optional inline 2D sketch spec {plane_or_face, sketch_name, entities, ...} created automatically before extruding.") },
+                    { "sketch_name", JsonHelper.Prop("string", "Sketch feature name (omit for operations batch).") },
+                    { "sketch", JsonHelper.Prop("object", "Inline 2D sketch spec created before extruding.") },
                     { "mode", JsonHelper.Prop("string", "boss or cut.", "boss", new[] { "boss", "cut" }) },
-                    { "is_cut", JsonHelper.Prop("boolean", "Alternative bool flag: true for cut, false for boss.", false) },
-                    { "depth", JsonHelper.Prop("number", "Extrude depth in document/specified units.", 1.0) },
-                    { "depth2", JsonHelper.Prop("number", "Optional Direction 2 blind extrude/cut depth in document/specified units.", 0.0) },
-                    { "start_offset", JsonHelper.Prop("number", "Signed start offset distance in document/specified units (0 = start on sketch plane).", 0.0) },
-                    { "start_offset_mode", JsonHelper.Prop("string", "How positive start_offset is interpreted: model_positive (along +X/+Y/+Z when sketch aligns to a cardinal plane) or sketch_normal (along sketch Z normal).", "model_positive", new[] { "model_positive", "sketch_normal" }) },
-                    { "through_all", JsonHelper.Prop("boolean", "Use Through All end condition.", false) },
-                    { "through_all_both", JsonHelper.Prop("boolean", "Use Through All - Both Directions end condition (Sd=false, T1=ThroughAll, T2=ThroughAll).", false) },
-                    { "mid_plane", JsonHelper.Prop("boolean", "Use Mid Plane end condition.", false) },
-                    { "flip_direction", JsonHelper.Prop("boolean", "Flip extrude/cut direction.", false) },
-                    { "draft_deg", JsonHelper.Prop("number", "Draft angle in degrees.", 0.0) },
-                    { "merge", JsonHelper.Prop("boolean", "Merge result with existing solid.", true) },
-                    { "feature_name", JsonHelper.Prop("string", "Optional semantic feature name.") },
-                    { "hide_sketch", JsonHelper.Prop("boolean", "Hide the consumed sketch after creating the feature.", false) },
-                    { "operations", JsonHelper.ArrayProp("object", "Batch mode: array of extrude spec objects executed inside one Undo transaction.") },
+                    { "is_cut", JsonHelper.Prop("boolean", "True for cut, false for boss.", false) },
+                    { "depth", JsonHelper.Prop("number", "Extrude depth.", 1.0) },
+                    { "depth2", JsonHelper.Prop("number", "Direction 2 depth.", 0.0) },
+                    { "start_offset", JsonHelper.Prop("number", "Signed start offset from sketch plane.", 0.0) },
+                    { "start_offset_mode", JsonHelper.Prop("string", "Positive offset axis: model_positive or sketch_normal.", "model_positive", new[] { "model_positive", "sketch_normal" }) },
+                    { "through_all", JsonHelper.Prop("boolean", "Through All end condition.", false) },
+                    { "through_all_both", JsonHelper.Prop("boolean", "Through All - Both Directions.", false) }, // Sd=false, T1=ThroughAll, T2=ThroughAll
+                    { "mid_plane", JsonHelper.Prop("boolean", "Mid Plane end condition.", false) },
+                    { "flip_direction", JsonHelper.Prop("boolean", "Flip extrude direction.", false) },
+                    { "draft_deg", JsonHelper.Prop("number", "Draft angle (deg).", 0.0) },
+                    { "merge", JsonHelper.Prop("boolean", "Merge with existing solid.", true) },
+                    { "feature_name", JsonHelper.Prop("string", "Feature name.") },
+                    { "hide_sketch", JsonHelper.Prop("boolean", "Hide consumed sketch.", false) },
+                    { "operations", JsonHelper.ArrayProp("object", "Batch extrude specs in one Undo transaction.") },
                     { "units", JsonHelper.Prop("string", "Units: mm, in, or m.") },
-                    { "target_doc", JsonHelper.Prop("string", "Optional document title/path.") }
+                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") }
                 }),
                 Handler = args => HandleExtrude(swMgr, args)
             });
@@ -47,19 +47,19 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_revolve_boss_or_cut",
-                Description = "Create a revolved boss or cut (or batch via 'operations' array) from a sketch containing a centerline axis (or named axis).",
+                Description = "Create a revolved boss or cut (or batch 'operations') from a sketch with centerline axis.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "sketch_name", JsonHelper.Prop("string", "Sketch feature name (or omit when using operations batch).") },
-                    { "sketch", JsonHelper.Prop("object", "Optional inline 2D sketch spec created automatically before revolving.") },
+                    { "sketch_name", JsonHelper.Prop("string", "Sketch feature name (omit for operations batch).") },
+                    { "sketch", JsonHelper.Prop("object", "Inline 2D sketch spec created before revolving.") },
                     { "mode", JsonHelper.Prop("string", "boss or cut.", "boss", new[] { "boss", "cut" }) },
-                    { "is_cut", JsonHelper.Prop("boolean", "Alternative bool flag: true for cut, false for boss.", false) },
-                    { "angle_deg", JsonHelper.Prop("number", "Revolution angle in degrees.", 360.0) },
+                    { "is_cut", JsonHelper.Prop("boolean", "True for cut, false for boss.", false) },
+                    { "angle_deg", JsonHelper.Prop("number", "Revolution angle (deg).", 360.0) },
                     { "merge", JsonHelper.Prop("boolean", "Merge result.", true) },
-                    { "feature_name", JsonHelper.Prop("string", "Optional semantic feature name.") },
-                    { "hide_sketch", JsonHelper.Prop("boolean", "Hide the consumed sketch after creating the feature.", false) },
-                    { "operations", JsonHelper.ArrayProp("object", "Batch mode: array of revolve spec objects executed inside one Undo transaction.") },
-                    { "target_doc", JsonHelper.Prop("string", "Optional document title/path.") }
+                    { "feature_name", JsonHelper.Prop("string", "Feature name.") },
+                    { "hide_sketch", JsonHelper.Prop("boolean", "Hide consumed sketch.", false) },
+                    { "operations", JsonHelper.ArrayProp("object", "Batch revolve specs in one Undo transaction.") },
+                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") }
                 }),
                 Handler = args => HandleRevolve(swMgr, args)
             });
@@ -67,20 +67,20 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_create_airflow_loft_or_sweep",
-                Description = "Create a smooth airflow, dust-collection, or air-blast loft or sweep (including circular_diameter single-path sweeps with pre-validated bend curvature vs R > D/2) with optional thin-wall shelling and 3D-print DFM telemetry.",
+                Description = "Create an airflow/duct loft or sweep (or circular_diameter sweep) with optional shelling.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
                     { "mode", JsonHelper.Prop("string", "loft or sweep.", "loft", new[] { "loft", "sweep" }) },
-                    { "profiles", JsonHelper.ArrayProp("string", "Ordered list of closed profile sketch names (2+ for loft, 1 for sweep unless circular_diameter > 0).") },
-                    { "path_sketch", JsonHelper.Prop("string", "Path sketch name (required for sweep).") },
-                    { "circular_diameter", JsonHelper.Prop("number", "Outer diameter for built-in Circular Profile sweep when profiles is omitted.", 0.0) },
-                    { "guide_curves", JsonHelper.ArrayProp("string", "Optional guide curve sketch names.") },
-                    { "start_tangent_normal", JsonHelper.Prop("boolean", "Apply Normal-to-Profile start/end tangency on lofts.", true) },
-                    { "wall_thickness_mm", JsonHelper.Prop("number", "Optional thin-wall thickness in mm (e.g. 1.6 or 2.0 for Tough PLA ducts).", 0.0) },
-                    { "merge", JsonHelper.Prop("boolean", "Merge with existing solid.", true) },
-                    { "units", JsonHelper.Prop("string", "Units for circular_diameter and bend telemetry: mm or in.") },
-                    { "feature_name", JsonHelper.Prop("string", "Optional semantic feature name.") },
-                    { "target_doc", JsonHelper.Prop("string", "Optional document title/path.") }
+                    { "profiles", JsonHelper.ArrayProp("string", "Ordered closed profile sketch names.") },
+                    { "path_sketch", JsonHelper.Prop("string", "Path sketch name (for sweep).") },
+                    { "circular_diameter", JsonHelper.Prop("number", "Outer diameter for Circular Profile sweep.", 0.0) },
+                    { "guide_curves", JsonHelper.ArrayProp("string", "Guide curve sketch names.") },
+                    { "start_tangent_normal", JsonHelper.Prop("boolean", "Normal-to-Profile tangency on lofts.", true) },
+                    { "wall_thickness_mm", JsonHelper.Prop("number", "Optional thin-wall thickness (mm).", 0.0) },
+                    { "merge", JsonHelper.Prop("boolean", "Merge with solid.", true) },
+                    { "units", JsonHelper.Prop("string", "Units: mm or in.") },
+                    { "feature_name", JsonHelper.Prop("string", "Feature name.") },
+                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") }
                 }),
                 Handler = args => HandleAirflowLoftOrSweep(swMgr, args)
             });
@@ -88,15 +88,15 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_shell_duct_or_body",
-                Description = "Hollow a solid body leaving selected inlet/outlet port faces open.",
+                Description = "Hollow a solid body leaving selected faces open.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "thickness", JsonHelper.Prop("number", "Shell wall thickness.") },
-                    { "open_face_tokens", JsonHelper.ArrayProp("string", "Face tokens to remove (open duct ends).") },
-                    { "outward", JsonHelper.Prop("boolean", "Shell outward instead of inward.", false) },
+                    { "thickness", JsonHelper.Prop("number", "Wall thickness.") },
+                    { "open_face_tokens", JsonHelper.ArrayProp("string", "Face tokens to remove.") },
+                    { "outward", JsonHelper.Prop("boolean", "Shell outward.", false) },
                     { "units", JsonHelper.Prop("string", "Units: mm or in.") },
-                    { "feature_name", JsonHelper.Prop("string", "Optional feature name.") },
-                    { "target_doc", JsonHelper.Prop("string", "Optional document title/path.") }
+                    { "feature_name", JsonHelper.Prop("string", "Feature name.") },
+                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") }
                 }, "thickness", "open_face_tokens"),
                 Handler = args => HandleShell(swMgr, args)
             });
@@ -104,17 +104,17 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_fillet_or_chamfer",
-                Description = "Apply constant-radius fillets or chamfers to edge or face tokens (or batch via 'operations' array).",
+                Description = "Apply fillets or chamfers to edge/face tokens (or batch 'operations').",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
                     { "kind", JsonHelper.Prop("string", "fillet or chamfer.", "fillet", new[] { "fillet", "chamfer" }) },
                     { "edge_or_face_tokens", JsonHelper.ArrayProp("string", "Edge or face tokens.") },
                     { "size", JsonHelper.Prop("number", "Fillet radius or chamfer distance.") },
-                    { "angle_deg", JsonHelper.Prop("number", "Chamfer angle in degrees.", 45.0) },
+                    { "angle_deg", JsonHelper.Prop("number", "Chamfer angle (deg).", 45.0) },
                     { "units", JsonHelper.Prop("string", "Units: mm or in.") },
-                    { "feature_name", JsonHelper.Prop("string", "Optional feature name.") },
-                    { "operations", JsonHelper.ArrayProp("object", "Batch mode: array of fillet/chamfer spec objects executed inside one Undo transaction.") },
-                    { "target_doc", JsonHelper.Prop("string", "Optional document title/path.") }
+                    { "feature_name", JsonHelper.Prop("string", "Feature name.") },
+                    { "operations", JsonHelper.ArrayProp("object", "Batch fillet/chamfer specs.") },
+                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") }
                 }),
                 Handler = args => HandleFilletOrChamfer(swMgr, args)
             });
@@ -122,18 +122,18 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_pattern_or_mirror",
-                Description = "Create linear, circular, or mirror patterns of features or bodies (or batch via 'operations' array).",
+                Description = "Create linear, circular, or mirror patterns of features/bodies (or batch 'operations').",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
                     { "kind", JsonHelper.Prop("string", "linear, circular, or mirror.", "linear", new[] { "linear", "circular", "mirror" }) },
                     { "feature_names", JsonHelper.ArrayProp("string", "Features to pattern/mirror.") },
-                    { "direction_ref", JsonHelper.Prop("string", "Edge/axis/plane token for Direction 1 or Mirror plane.") },
-                    { "count", JsonHelper.Prop("integer", "Instance count (linear/circular).", 2) },
-                    { "spacing", JsonHelper.Prop("number", "Linear spacing or circular total angle (deg).", 1.0) },
+                    { "direction_ref", JsonHelper.Prop("string", "Edge/axis/plane token.") },
+                    { "count", JsonHelper.Prop("integer", "Instance count.", 2) },
+                    { "spacing", JsonHelper.Prop("number", "Linear spacing or circular angle (deg).", 1.0) },
                     { "flip", JsonHelper.Prop("boolean", "Flip direction.", false) },
-                    { "units", JsonHelper.Prop("string", "Units for linear spacing: mm or in.") },
-                    { "operations", JsonHelper.ArrayProp("object", "Batch mode: array of pattern/mirror spec objects executed inside one Undo transaction.") },
-                    { "target_doc", JsonHelper.Prop("string", "Optional document title/path.") }
+                    { "units", JsonHelper.Prop("string", "Units: mm or in.") },
+                    { "operations", JsonHelper.ArrayProp("object", "Batch pattern/mirror specs.") },
+                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") }
                 }),
                 Handler = args => HandlePatternOrMirror(swMgr, args)
             });
@@ -141,32 +141,32 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_hole_preset",
-                Description = "Create native SOLIDWORKS Hole Wizard fastener holes (clearance, counterbore, countersink, tapped, 3dp_self_thread plastic taps, and slots with Close/Normal/Loose fits, SHCS/BHCS/Hex/Pan/CSK head shapes, and constrained location sketches) or shop-specific presets (McMaster heat-set inserts, metric Forstner, Blum 35mm hinge cup, 1/8 NPT vac tap, QCW 3/8 dowel grid, or Domino mortises) at 3D [x,y,z] locations on a planar face (or batch via 'operations').",
+                Description = "Create Hole Wizard fastener holes (clearance, counterbore, countersink, tapped, 3dp_self_thread, slots) or shop presets at [x,y,z] locations on a planar face (or batch 'operations').",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "preset_type", JsonHelper.Prop("string", "Hole Wizard hole category or shop preset.", "clearance", new[] { "clearance", "counterbore", "countersink", "tapped", "3dp_self_thread", "cbore_slot", "csink_slot", "clearance_slot", "fastener_thru", "mcmaster_insert", "forstner_metric", "qcw_dowel_grid", "domino_mortise", "blum_hinge_cup", "npt_1_8_vac_tap" }) },
-                    { "size", JsonHelper.Prop("string", "Fastener size for Hole Wizard (e.g. M2, M2.5, M3, M4, M5, M6, M8, M10, #2-56, #4-40, #6-32, #8-32, #10-24, #10-32, 1/4-20, 1/4, 5/16-18, 3/8-16). Alias of preset_id.") },
+                    { "preset_type", JsonHelper.Prop("string", "Hole category or shop preset.", "clearance", new[] { "clearance", "counterbore", "countersink", "tapped", "3dp_self_thread", "cbore_slot", "csink_slot", "clearance_slot", "fastener_thru", "mcmaster_insert", "forstner_metric", "qcw_dowel_grid", "domino_mortise", "blum_hinge_cup", "npt_1_8_vac_tap" }) },
+                    { "size", JsonHelper.Prop("string", "Fastener size (e.g. M3, M4, M6, #6-32, 1/4-20). Alias of preset_id.") },
                     { "preset_id", JsonHelper.Prop("string", "Specific ID (e.g. M4, 1/4-20, 94180A333, 20mm, 5x30).") },
-                    { "fit", JsonHelper.Prop("string", "Hole Wizard clearance fit or 3DP self-thread tap tolerance: close (tight), normal, or loose.", "normal", new[] { "close", "tight", "normal", "loose" }) },
-                    { "hardware_type", JsonHelper.Prop("string", "Fastener head style for counterbore/countersink/slots: shcs, bhcs, hex_bolt, hex_cap, pan, flat_head_90, flat_head_82, flat_head_100.", "shcs", new[] { "shcs", "bhcs", "hex_bolt", "hex_cap", "pan", "flat_head_90", "flat_head_82", "flat_head_100" }) },
+                    { "fit", JsonHelper.Prop("string", "Clearance or tap fit.", "normal", new[] { "close", "tight", "normal", "loose" }) },
+                    { "hardware_type", JsonHelper.Prop("string", "Head style for counterbore/countersink/slots.", "shcs", new[] { "shcs", "bhcs", "hex_bolt", "hex_cap", "pan", "flat_head_90", "flat_head_82", "flat_head_100" }) },
                     { "face_token", JsonHelper.Prop("string", "Target planar face token or plane name.") },
-                    { "locations", JsonHelper.ArrayProp("object", "Array of 3D [x, y, z] hole center coordinate arrays on the target face.") },
-                    { "through_all", JsonHelper.Prop("boolean", "Through-all end condition (defaults true for clearance/counterbore/countersink, false for blind tapped/3dp_self_thread).") },
-                    { "depth", JsonHelper.Prop("number", "Hole depth (for blind holes or specialty presets).") },
-                    { "thread_depth", JsonHelper.Prop("number", "Optional thread depth for tapped holes.") },
-                    { "cbore_diameter", JsonHelper.Prop("number", "Optional override counterbore diameter (e.g. socket-wrench OD around hex bolts).") },
-                    { "cbore_depth", JsonHelper.Prop("number", "Optional override counterbore depth.") },
-                    { "head_clearance", JsonHelper.Prop("number", "Optional axial head recess depth below the top face.") },
-                    { "wrench_clearance", JsonHelper.Prop("boolean", "Enlarge hex_bolt counterbore OD for socket wrench clearance.", false) },
-                    { "near_csink", JsonHelper.Prop("boolean", "Enable near-side entry lead-in countersink (default true on 3dp_self_thread).") },
-                    { "slot_length", JsonHelper.Prop("number", "Center-to-center slot length for cbore_slot, csink_slot, or clearance_slot.") },
-                    { "in_context_concentric_targets", JsonHelper.ArrayProp("string", "Optional external circular edge / cylindrical face selectors in an assembly to constrain Hole Wizard location points sgCONCENTRIC to.") },
-                    { "relations", JsonHelper.ArrayProp("object", "Optional design-intent relations referencing h0, h1, ..., 'Origin' in the Hole Wizard location sketch.") },
-                    { "dimensions", JsonHelper.ArrayProp("object", "Optional named/equation dimensions referencing h0, h1, ..., 'Origin' in the Hole Wizard location sketch.") },
-                    { "auto_fully_define", JsonHelper.Prop("boolean", "Automatically fully define the Hole Wizard location sub-sketch after placing and constraining points.", true) },
-                    { "operations", JsonHelper.ArrayProp("object", "Batch mode: array of hole_preset / hole_wizard spec objects executed inside one Undo transaction.") },
-                    { "units", JsonHelper.Prop("string", "Units for locations/depths/slot_length: mm or in.") },
-                    { "target_doc", JsonHelper.Prop("string", "Optional document title/path.") }
+                    { "locations", JsonHelper.ArrayProp("object", "Array of 3D [x,y,z] hole centers.") },
+                    { "through_all", JsonHelper.Prop("boolean", "Through-all end condition.") },
+                    { "depth", JsonHelper.Prop("number", "Blind hole depth.") },
+                    { "thread_depth", JsonHelper.Prop("number", "Thread depth for tapped holes.") },
+                    { "cbore_diameter", JsonHelper.Prop("number", "Override counterbore diameter.") },
+                    { "cbore_depth", JsonHelper.Prop("number", "Override counterbore depth.") },
+                    { "head_clearance", JsonHelper.Prop("number", "Axial head recess depth.") },
+                    { "wrench_clearance", JsonHelper.Prop("boolean", "Enlarge hex_bolt counterbore for socket wrench.", false) },
+                    { "near_csink", JsonHelper.Prop("boolean", "Enable near-side entry countersink.") },
+                    { "slot_length", JsonHelper.Prop("number", "Center-to-center slot length.") },
+                    { "in_context_concentric_targets", JsonHelper.ArrayProp("string", "External circular edge/face selectors for concentric constraints.") },
+                    { "relations", JsonHelper.ArrayProp("object", "Relations referencing h0, h1, ..., Origin.") },
+                    { "dimensions", JsonHelper.ArrayProp("object", "Dimensions referencing h0, h1, ..., Origin.") },
+                    { "auto_fully_define", JsonHelper.Prop("boolean", "Auto-fully-define location sketch.", true) },
+                    { "operations", JsonHelper.ArrayProp("object", "Batch hole_preset specs.") },
+                    { "units", JsonHelper.Prop("string", "Units: mm or in.") },
+                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") }
                 }),
                 Handler = args => HandleHolePreset(swMgr, catalog, args)
             });
@@ -174,21 +174,21 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_create_gridfinity",
-                Description = "Generate a standard Zach Freedman Gridfinity bin or baseplate in MMGS (42mm pitch, 7mm U height, stepped 45deg foot/lip, optional 6.5x2.4mm magnet & M3 screw holes, front scoop, and embossed label).",
+                Description = "Generate a standard Gridfinity bin or baseplate in MMGS.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
                     { "kind", JsonHelper.Prop("string", "bin or baseplate.", "bin", new[] { "bin", "baseplate" }) },
                     { "units_x", JsonHelper.Prop("integer", "Grid units along X.", 1) },
                     { "units_y", JsonHelper.Prop("integer", "Grid units along Y.", 2) },
-                    { "height_u", JsonHelper.Prop("integer", "Bin height in 7mm U units (for bins).", 4) },
-                    { "include_stacking_lip", JsonHelper.Prop("boolean", "Include 4.4mm top stacking lip.", true) },
-                    { "magnet_pockets", JsonHelper.Prop("boolean", "Cut 6.5x2.4mm magnet pockets in cell corners.", true) },
-                    { "m3_screw_holes", JsonHelper.Prop("boolean", "Cut 3.0mm M3 screw holes inside magnet pockets.", false) },
-                    { "wall_thickness_mm", JsonHelper.Prop("number", "Wall thickness in mm (multiple of 0.4mm).", 1.2) },
-                    { "floor_thickness_mm", JsonHelper.Prop("number", "Solid floor thickness in mm above base foot.", 2.0) },
-                    { "hollow_interior", JsonHelper.Prop("boolean", "Cut hollow interior cavity (set false for solid shadow toolholders).", true) },
-                    { "embossed_label", JsonHelper.Prop("string", "Optional front/rim label text.") },
-                    { "target_doc", JsonHelper.Prop("string", "Optional document title/path (creates MMGS part if omitted).") }
+                    { "height_u", JsonHelper.Prop("integer", "Bin height in 7mm U units.", 4) },
+                    { "include_stacking_lip", JsonHelper.Prop("boolean", "Include 4.4mm stacking lip.", true) },
+                    { "magnet_pockets", JsonHelper.Prop("boolean", "Cut 6.5x2.4mm magnet pockets.", true) },
+                    { "m3_screw_holes", JsonHelper.Prop("boolean", "Cut 3.0mm M3 screw holes.", false) },
+                    { "wall_thickness_mm", JsonHelper.Prop("number", "Wall thickness (mm).", 1.2) },
+                    { "floor_thickness_mm", JsonHelper.Prop("number", "Floor thickness (mm).", 2.0) },
+                    { "hollow_interior", JsonHelper.Prop("boolean", "Cut hollow interior cavity.", true) },
+                    { "embossed_label", JsonHelper.Prop("string", "Optional label text.") },
+                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") }
                 }),
                 Handler = args => HandleCreateGridfinity(swMgr, args)
             });
@@ -196,18 +196,18 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_boolean_or_fixture_cavity",
-                Description = "Insert a STEP/SLDPRT component body into a fixture part and subtract or indent a form-fitting cavity with configurable clearance offset.",
+                Description = "Insert a component body into a fixture part and subtract or indent a cavity.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
                     { "operation", JsonHelper.Prop("string", "subtract, indent, or common.", "indent", new[] { "subtract", "indent", "common" }) },
-                    { "target_body", JsonHelper.Prop("string", "Target fixture solid body name.") },
-                    { "tool_step_or_part_path", JsonHelper.Prop("string", "Optional external SLDPRT/STEP file to insert as tool body.") },
-                    { "tool_body_name", JsonHelper.Prop("string", "Existing tool body name if already in multibody part.") },
-                    { "clearance_offset", JsonHelper.Prop("number", "Cavity clearance offset (e.g. 0.010 in or 0.3 mm).", 0.010) },
-                    { "wall_thickness", JsonHelper.Prop("number", "Indent shell thickness if operation=indent.", 0.250) },
+                    { "target_body", JsonHelper.Prop("string", "Target fixture body name.") },
+                    { "tool_step_or_part_path", JsonHelper.Prop("string", "External SLDPRT/STEP tool body path.") },
+                    { "tool_body_name", JsonHelper.Prop("string", "Existing tool body name.") },
+                    { "clearance_offset", JsonHelper.Prop("number", "Cavity clearance offset.", 0.010) },
+                    { "wall_thickness", JsonHelper.Prop("number", "Indent shell thickness.", 0.250) },
                     { "keep_tool_body", JsonHelper.Prop("boolean", "Keep tool body after boolean.", false) },
                     { "units", JsonHelper.Prop("string", "Units: mm or in.") },
-                    { "target_doc", JsonHelper.Prop("string", "Optional document title/path.") }
+                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") }
                 }, "operation", "target_body"),
                 Handler = args => HandleBooleanOrCavity(swMgr, args)
             });
@@ -215,16 +215,16 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_create_bending_form",
-                Description = "Generate an offset curved caul / vacuum-press lamination form from a curved face token accounting for veneer ply stack + breather allowance.",
+                Description = "Generate an offset curved lamination form/caul from a curved face token.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "target_curved_face_token", JsonHelper.Prop("string", "Face token of the laminated furniture curve.") },
-                    { "veneer_ply_count", JsonHelper.Prop("integer", "Number of veneer/bending-ply layers.", 5) },
-                    { "ply_thickness", JsonHelper.Prop("number", "Single ply thickness (default 0.0625 in).", 0.0625) },
-                    { "breather_allowance", JsonHelper.Prop("number", "Vacuum breather/caul allowance.", 0.030) },
-                    { "caul_thickness", JsonHelper.Prop("number", "Thickness of generated form/caul shell.", 0.500) },
+                    { "target_curved_face_token", JsonHelper.Prop("string", "Curved face token.") },
+                    { "veneer_ply_count", JsonHelper.Prop("integer", "Veneer ply count.", 5) },
+                    { "ply_thickness", JsonHelper.Prop("number", "Single ply thickness.", 0.0625) },
+                    { "breather_allowance", JsonHelper.Prop("number", "Vacuum breather allowance.", 0.030) },
+                    { "caul_thickness", JsonHelper.Prop("number", "Form/caul shell thickness.", 0.500) },
                     { "units", JsonHelper.Prop("string", "Units: in or mm.") },
-                    { "target_doc", JsonHelper.Prop("string", "Optional document title/path.") }
+                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") }
                 }, "target_curved_face_token"),
                 Handler = args => HandleCreateBendingForm(swMgr, args)
             });
@@ -232,75 +232,78 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_engrave_or_emboss_label",
-                Description = "Engrave or emboss shop text on planar faces (or batch via 'labels' array), automatically recommending the 3/8\" 90deg GrooVee Jenny (wood), 30deg 0.2mm V-bit (Corian/acrylic), or 0.6mm emboss (3D print).",
+                Description = "Engrave or emboss text on planar faces (or batch 'labels') with tool recommendations.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
                     { "face_token", JsonHelper.Prop("string", "Target planar face token or plane name.") },
-                    { "text", JsonHelper.Prop("string", "Label text (e.g. '1/4 BIT + 3/8 BUSHING').") },
+                    { "text", JsonHelper.Prop("string", "Label text.") },
                     { "origin_xyz", JsonHelper.ArrayProp("number", "Text start point [x,y,z].") },
-                    { "font_height", JsonHelper.Prop("number", "Text height in document/specified units.", 0.35) },
+                    { "font_height", JsonHelper.Prop("number", "Text height.", 0.35) },
                     { "depth", JsonHelper.Prop("number", "Cut/boss depth.", 0.030) },
                     { "material_context", JsonHelper.Prop("string", "wood, corian_acrylic, or 3d_print.", "wood", new[] { "wood", "corian_acrylic", "3d_print" }) },
-                    { "emboss", JsonHelper.Prop("boolean", "Extrude raised boss instead of cut (true for 3D prints).", false) },
-                    { "labels", JsonHelper.ArrayProp("object", "Batch mode: array of label spec objects [{face_token, text, origin_xyz, font_height, depth, material_context, emboss}] executed inside one Undo transaction.") },
+                    { "emboss", JsonHelper.Prop("boolean", "Raised boss instead of cut.", false) },
+                    { "labels", JsonHelper.ArrayProp("object", "Batch label specs.") },
                     { "units", JsonHelper.Prop("string", "Units: in or mm.") },
-                    { "target_doc", JsonHelper.Prop("string", "Optional document title/path.") }
+                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") }
                 }),
                 Handler = args => HandleEngraveLabel(swMgr, args)
             });
 
+            Dictionary<string, object> buildPartProps = new Dictionary<string, object>
+            {
+                { "reset_first", JsonHelper.Prop("boolean", "Clear user features/sketches before building.", false) },
+                { "units", JsonHelper.Prop("string", "Default units: mm, in, or m.") },
+                { "equations", JsonHelper.Prop("object", "Optional equations args applied before features.") },
+                { "features", JsonHelper.ArrayProp("object", "Ordered steps [{op:'ref_plane'|'sketch_2d'|'sketch_3d'|'extrude'|'revolve'|'hole_wizard'|'hole_preset'|'fillet'|'chamfer'|'shell'|'pattern'|'mirror'|'label'|'teardrop'|'crisscross_bridge'|'joinery', ...}].") },
+                { "auto_fully_define", JsonHelper.Prop("boolean", "Auto-fully-define 2D sketches.", true) },
+                { "keep_sketches_visible", JsonHelper.Prop("boolean", "Leave newly created sketches visible.", false) },
+                { "target_doc", JsonHelper.Prop("string", "Document title/path.") }
+            };
+            PostEditPipeline.AddSchemaProperties(buildPartProps, defaultReturnSummary: true);
+
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_build_part_features",
-                Description = "Build or cleanly rebuild an entire parametric part in a SINGLE Undo transaction with UI suppressed: optional reset_first (clears user features/sketches while keeping Origin & standard planes), equations, ref_plane/sketch_2d/sketch_3d/extrude(supports inline sketch)/revolve/hole_wizard|hole_preset/fillet/chamfer/shell/pattern/mirror/label/teardrop/crisscross_bridge/joinery steps, automatic sketch constraint completion (auto_fully_define), and sketch hiding.",
-                InputSchema = JsonHelper.Schema(new Dictionary<string, object>
-                {
-                    { "reset_first", JsonHelper.Prop("boolean", "Delete existing user features, sketches, and user ref planes before building (keeps Front/Top/Right Plane & Origin).", false) },
-                    { "units", JsonHelper.Prop("string", "Default units for all steps: mm, in, or m (defaults to active doc units).") },
-                    { "equations", JsonHelper.Prop("object", "Optional equations args {action, equations_txt_path, variables} applied before building features.") },
-                    { "features", JsonHelper.ArrayProp("object", "Ordered list of feature step objects [{op:'ref_plane'|'sketch_2d'|'sketch_3d'|'extrude'|'revolve'|'hole_wizard'|'hole_preset'|'fillet'|'chamfer'|'shell'|'pattern'|'mirror'|'label'|'teardrop'|'crisscross_bridge'|'joinery', ...}]. 'extrude'/'revolve' can include inline sketch:{plane_or_face, sketch_name, entities, relations, dimensions, auto_fully_define}.") },
-                    { "auto_fully_define", JsonHelper.Prop("boolean", "Automatically fully define all 2D sketches and Hole Wizard location sub-sketches created in the batch.", true) },
-                    { "keep_sketches_visible", JsonHelper.Prop("boolean", "Leave newly created sketches visible (default false auto-hides all newly created sketches).", false) },
-                    { "target_doc", JsonHelper.Prop("string", "Optional document title/path.") }
-                }, "features"),
+                Description = "Build or rebuild a parametric part in one Undo transaction with optional save_after, capture_quad, and summary.",
+                InputSchema = JsonHelper.Schema(buildPartProps, "features"),
                 Handler = args => HandleBuildPartFeatures(swMgr, catalog, args)
             });
 
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_invoke_repo_addin_tool",
-                Description = "Headlessly invoke repository SOLIDWORKS add-ins and macros: ExportFacesToDXF.swp, SolidWorks3DPrintDFMAddin (3dprint_teardrop / 3dprint_bridge MacroFeatures or standalone native cut fallback), and SolidWorksJoineryAddin (joinery MacroFeature or standalone native cut/boss fallback).",
+                Description = "Invoke repo SOLIDWORKS add-ins/macros (ExportFacesToDXF, 3DPrintDFM, Joinery) headlessly.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
                     { "tool", JsonHelper.Prop("string", "Tool identifier.", "export_faces_dxf", new[] { "export_faces_dxf", "3dprint_teardrop", "3dprint_bridge", "joinery" }) },
-                    { "target_doc", JsonHelper.Prop("string", "Optional document title/path.") },
-                    { "face_tokens", JsonHelper.ArrayProp("string", "Optional face tokens to scope teardrops, crisscross bridges, or joinery (omit to auto-scan qualifying features/contacts).") },
-                    { "edge_tokens", JsonHelper.ArrayProp("string", "Optional edge tokens for joinery contact detection.") },
-                    { "body_names", JsonHelper.ArrayProp("string", "Optional solid body names in multibody parts.") },
-                    { "bed_plane_or_face", JsonHelper.Prop("string", "Optional plane name or face token defining the print bed upward normal (3dprint_*).") },
-                    { "build_direction", JsonHelper.ArrayProp("number", "Optional [x,y,z] print bed upward normal vector (3dprint_*, default [0,0,1]).") },
-                    { "flip_bed_direction", JsonHelper.Prop("boolean", "Invert resolved print bed direction (3dprint_*).", false) },
-                    { "overhang_angle_deg", JsonHelper.Prop("number", "Teardrop overhang roof angle from bed horizontal in degrees (default 40).", 40.0) },
-                    { "enable_cap", JsonHelper.Prop("boolean", "Cap teardrop apex height to max_cap_height_mm (default true).", true) },
-                    { "max_cap_height_mm", JsonHelper.Prop("number", "Max teardrop cap extension along bed normal in mm (default 0.6).", 0.6) },
-                    { "min_circle_angle_deg", JsonHelper.Prop("number", "Min hole-axis to bed-normal angle in degrees for teardrop scan (default 40).", 40.0) },
-                    { "min_hole_diameter_mm", JsonHelper.Prop("number", "Min hole diameter in mm for teardrop auto-scan (default 1.5).", 1.5) },
-                    { "layer_height_mm", JsonHelper.Prop("number", "Layer height in mm for crisscross bridge tier depth (default 0.20).", 0.20) },
-                    { "bridge_angle_offset_deg", JsonHelper.Prop("number", "Crisscross bridge rotation angle offset in degrees (default 0).", 0.0) },
-                    { "joint_type", JsonHelper.Prop("string", "Joinery type for tool='joinery'.", "tab_and_slot", new[] { "tab_and_slot", "finger_joint", "through_dado", "blind_dado", "rabbet", "dado_tab_combo" }) },
-                    { "tab_count", JsonHelper.Prop("integer", "Tabs/fingers per joint (joinery, default 3).", 3) },
-                    { "tab_width", JsonHelper.Prop("number", "Nominal tab width in specified/doc units (joinery).") },
-                    { "tool_bit_diameter", JsonHelper.Prop("number", "CNC router bit diameter for dogbone corner reliefs in specified/doc units (joinery).") },
-                    { "clearance", JsonHelper.Prop("number", "Signed fit clearance (+gap / -press) in specified/doc units (joinery).") },
-                    { "enable_dogbones", JsonHelper.Prop("boolean", "Enable CNC corner reliefs on joinery slots/dados (default true).", true) },
-                    { "relief_type", JsonHelper.Prop("string", "Corner relief style (joinery).", "diagonal_dogbone", new[] { "diagonal_dogbone", "t_bone", "none" }) },
-                    { "enable_keying", JsonHelper.Prop("boolean", "Enable poka-yoke directional keying on confusable joints (default true).", true) },
-                    { "key_delta", JsonHelper.Prop("number", "Directional key offset magnitude in specified/doc units (joinery).") },
-                    { "use_macro_feature", JsonHelper.Prop("boolean", "Attempt native editable Add-in MacroFeature via GetAddInObject first with automatic standalone native fallback (default true).", true) },
-                    { "units", JsonHelper.Prop("string", "Units for joinery numeric parameters: mm, in, or m (defaults to active doc units).") },
-                    { "output_folder", JsonHelper.Prop("string", "Output folder for ExportFacesToDXF.") },
-                    { "mode", JsonHelper.Prop("integer", "ExportFacesToDXF mode (1=Smart CAM Grouping, 3=Per Face).", 1) },
-                    { "overcut", JsonHelper.Prop("string", "Pocket overcut string e.g. '0.25in' or '6mm'.", "0.25in") }
+                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") },
+                    { "face_tokens", JsonHelper.ArrayProp("string", "Face tokens to scope operation.") },
+                    { "edge_tokens", JsonHelper.ArrayProp("string", "Edge tokens for joinery.") },
+                    { "body_names", JsonHelper.ArrayProp("string", "Body names in multibody parts.") },
+                    { "bed_plane_or_face", JsonHelper.Prop("string", "Print bed plane/face (3dprint_*).") },
+                    { "build_direction", JsonHelper.ArrayProp("number", "Print bed normal [x,y,z] (3dprint_*).") },
+                    { "flip_bed_direction", JsonHelper.Prop("boolean", "Invert bed direction (3dprint_*).", false) },
+                    { "overhang_angle_deg", JsonHelper.Prop("number", "Teardrop overhang angle (deg).", 40.0) },
+                    { "enable_cap", JsonHelper.Prop("boolean", "Cap teardrop apex height.", true) },
+                    { "max_cap_height_mm", JsonHelper.Prop("number", "Max teardrop cap height (mm).", 0.6) },
+                    { "min_circle_angle_deg", JsonHelper.Prop("number", "Min hole-axis angle for teardrop scan (deg).", 40.0) },
+                    { "min_hole_diameter_mm", JsonHelper.Prop("number", "Min hole diameter for teardrop scan (mm).", 1.5) },
+                    { "layer_height_mm", JsonHelper.Prop("number", "Layer height for crisscross bridge (mm).", 0.20) },
+                    { "bridge_angle_offset_deg", JsonHelper.Prop("number", "Crisscross bridge angle offset (deg).", 0.0) },
+                    { "joint_type", JsonHelper.Prop("string", "Joinery type.", "tab_and_slot", new[] { "tab_and_slot", "finger_joint", "through_dado", "blind_dado", "rabbet", "dado_tab_combo" }) },
+                    { "tab_count", JsonHelper.Prop("integer", "Tabs/fingers per joint.", 3) },
+                    { "tab_width", JsonHelper.Prop("number", "Nominal tab width.") },
+                    { "tool_bit_diameter", JsonHelper.Prop("number", "CNC bit diameter for dogbones.") },
+                    { "clearance", JsonHelper.Prop("number", "Signed fit clearance.") },
+                    { "enable_dogbones", JsonHelper.Prop("boolean", "Enable CNC dogbone reliefs.", true) },
+                    { "relief_type", JsonHelper.Prop("string", "Corner relief style.", "diagonal_dogbone", new[] { "diagonal_dogbone", "t_bone", "none" }) },
+                    { "enable_keying", JsonHelper.Prop("boolean", "Enable directional keying.", true) },
+                    { "key_delta", JsonHelper.Prop("number", "Directional key offset.") },
+                    { "use_macro_feature", JsonHelper.Prop("boolean", "Try MacroFeature via GetAddInObject before native fallback.", true) },
+                    { "units", JsonHelper.Prop("string", "Units: mm, in, or m.") },
+                    { "output_folder", JsonHelper.Prop("string", "DXF output folder.") },
+                    { "mode", JsonHelper.Prop("integer", "ExportFacesToDXF mode (1=Smart, 3=Per Face).", 1) },
+                    { "overcut", JsonHelper.Prop("string", "Pocket overcut (e.g. '0.25in').", "0.25in") }
                 }, "tool"),
                 Handler = args => HandleInvokeRepoTool(swMgr, args)
             });
@@ -2616,7 +2619,7 @@ namespace SolidWorksMcpServer.Tools
             Dictionary<string, object> equationsArg = JsonHelper.GetDict(args, "equations");
             List<object> steps = JsonHelper.GetList(args, "features");
 
-            return swMgr.ExecuteInUndoTransaction(doc, "Build Part Features Batch", true, () =>
+            Dictionary<string, object> buildPayload = swMgr.ExecuteInUndoTransaction(doc, "Build Part Features Batch", true, () =>
             {
                 {
                     HashSet<string> preVisible = resetFirst
@@ -2755,21 +2758,23 @@ namespace SolidWorksMcpServer.Tools
                         }
                         : null;
 
-                    return McpToolResult.JsonText(new
+                    return new Dictionary<string, object>
                     {
-                        part_title = doc.GetTitle(),
-                        reset_deleted_count = resetDeleted,
-                        equations = eqResult,
-                        steps_executed = stepResults.Count,
-                        results = stepResults,
-                        hidden_sketches_count = hiddenCount,
-                        body_count = bodyCount,
-                        bounding_box = bboxOut,
-                        sketch_health = SwHelper.BuildSketchHealthSummary(doc),
-                        units = defaultUnits
-                    });
+                        { "part_title", doc.GetTitle() },
+                        { "reset_deleted_count", resetDeleted },
+                        { "equations", eqResult },
+                        { "steps_executed", stepResults.Count },
+                        { "results", stepResults },
+                        { "hidden_sketches_count", hiddenCount },
+                        { "body_count", bodyCount },
+                        { "bounding_box", bboxOut },
+                        { "sketch_health", SwHelper.BuildSketchHealthSummary(doc) },
+                        { "units", defaultUnits }
+                    };
                 }
             });
+
+            return PostEditPipeline.Apply(swMgr, doc, args, buildPayload, defaultReturnSummary: true);
         }
 
         private static int ResetPartFeaturesClean(IModelDoc2 doc)

@@ -2,7 +2,20 @@
   "mcpServers": {
     "solidworks-mcp": {
       "command": "C:\\Users\\dsg12\\OneDrive\\Documents\\solidworks macros\\src\\SolidWorksMcpServer\\bin\\x64\\Release\\SolidWorksMcpServer.exe",
-      "args": []
+      "args": [],
+      "tools": {
+        "sw_connect_status": { "eager": true },
+        "sw_open_or_import_document": { "eager": true },
+        "sw_create_document": { "eager": true },
+        "sw_save_document": { "eager": true },
+        "sw_inspect_model_summary": { "eager": true },
+        "sw_capture_viewport_quad": { "eager": true },
+        "sw_audit_dfm": { "eager": true },
+        "sw_measure_clearance": { "eager": true },
+        "sw_build_part_features": { "eager": true },
+        "sw_execute_csharp": { "eager": true },
+        "sw_inspect_helpers": { "eager": true }
+      }
     }
   }
 }

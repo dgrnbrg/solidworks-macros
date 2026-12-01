@@ -19,20 +19,20 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_search_and_download_mcmaster",
-                Description = "Search McMaster-Carr fasteners (default 18-8 Stainless Steel, or any specified material and nut style) or download genuine .SLDPRT files (single or batch) via the installed McMaster-Carr SOLIDWORKS Add-in, inspect part geometry/origin with automatic shank-length/kind self-verification, and create a 'Fastener_Axis' reference axis for mating.",
+                Description = "Search McMaster-Carr fasteners or download genuine .SLDPRT files via the McMaster Add-in and create 'Fastener_Axis'.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "mcmaster_pn", JsonHelper.Prop("string", "Optional explicit McMaster-Carr part number (e.g. 93625A100, 91292A137).") },
-                    { "mcmaster_pns", JsonHelper.ArrayProp("string", "Optional batch list of McMaster-Carr part numbers to resolve/download/verify in one call.") },
-                    { "specs", JsonHelper.ArrayProp("object", "Optional batch list of [{mcmaster_pn, expected_length_mm, expected_kind}] for download + geometry verification.") },
-                    { "expected_length_mm", JsonHelper.Prop("number", "Optional expected shank length in mm for single-PN geometry verification.") },
-                    { "query", JsonHelper.Prop("string", "Optional spec search query (e.g. 'M6x20mm SHCS', '1/4-20 jam nut', 'Brass M6 hex nut').") },
-                    { "material", JsonHelper.Prop("string", "Desired fastener material (defaults to '18-8 Stainless Steel'; e.g. '316 Stainless Steel', 'Black-Oxide Alloy Steel', 'Brass', 'Zinc-Plated Steel').", "18-8 Stainless Steel") },
-                    { "nut_style", JsonHelper.Prop("string", "Optional nut style filter for query resolution.", null, new[] { "nylock", "hex_nut", "jam_nut" }) },
-                    { "library_dir", JsonHelper.Prop("string", "Target folder for downloaded .SLDPRT files (defaults to <active_assembly_dir>/Hardware).") },
-                    { "download_if_missing", JsonHelper.Prop("boolean", "Attempt live download via the McMaster SOLIDWORKS Add-in when not already cached on disk.", true) },
-                    { "prepare_fastener_axis", JsonHelper.Prop("boolean", "Silently open the downloaded .SLDPRT, inspect its bearing plane/axis, and ensure 'Fastener_Axis' exists.", true) },
-                    { "target_doc", JsonHelper.Prop("string", "Optional assembly title/path used to resolve the default Hardware folder.") }
+                    { "mcmaster_pn", JsonHelper.Prop("string", "McMaster part number (e.g. 93625A100).") },
+                    { "mcmaster_pns", JsonHelper.ArrayProp("string", "Batch list of McMaster part numbers.") },
+                    { "specs", JsonHelper.ArrayProp("object", "Batch [{mcmaster_pn, expected_length_mm, expected_kind}].") },
+                    { "expected_length_mm", JsonHelper.Prop("number", "Expected shank length (mm) for verification.") },
+                    { "query", JsonHelper.Prop("string", "Search query (e.g. 'M6x20mm SHCS').") },
+                    { "material", JsonHelper.Prop("string", "Fastener material.", "18-8 Stainless Steel") },
+                    { "nut_style", JsonHelper.Prop("string", "Nut style filter.", null, new[] { "nylock", "hex_nut", "jam_nut" }) },
+                    { "library_dir", JsonHelper.Prop("string", "Target folder for .SLDPRT files (default: <assy_dir>/Hardware).") },
+                    { "download_if_missing", JsonHelper.Prop("boolean", "Download via McMaster Add-in if not cached.", true) },
+                    { "prepare_fastener_axis", JsonHelper.Prop("boolean", "Open .SLDPRT and ensure 'Fastener_Axis' exists.", true) },
+                    { "target_doc", JsonHelper.Prop("string", "Assembly title/path.") }
                 }),
                 Handler = args => HandleSearchAndDownloadMcMaster(swMgr, args)
             });
@@ -40,55 +40,40 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_install_fastener_stack",
-                Description = "One-shot batched installer for complete fastener stacks (bolt + optional head washer + optional nut washer + optional primary/jam nuts) across one or more joint groups. Auto-reads each McMaster part's local axis, bearing plane, and thickness, unfixes all components, mates Concentric ('Fastener_Axis') + Coincident, and groups into 'McMaster Hardware'.",
+                Description = "Install fastener stacks (bolt + washers + nuts) or individual McMaster hardware items/placements into an assembly, mate Concentric+Coincident, and group into 'McMaster Hardware'.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "stacks", JsonHelper.ArrayProp("object", "List of joint stack specs: [{label, hole_component, holes:[[x,y,z],...], axis:[ax,ay,az] (head->tip), head_face_component, head_face_components, head_face_coord, nut_face_component, nut_face_components, nut_face_coord, bolt_pn, head_washer_pn, nut_washer_pn, nut_pn, jam_nut_pn, clock_angle_deg, lock_rotation}].") },
-                    { "units", JsonHelper.Prop("string", "Coordinate units: mm or in (defaults to active doc units).") },
-                    { "library_dir", JsonHelper.Prop("string", "McMaster hardware library folder (defaults to <assy_dir>/Hardware).") },
-                    { "download_if_missing", JsonHelper.Prop("boolean", "Auto-download missing genuine McMaster .SLDPRT files via McMaster Add-in bridge (never generates placeholders).", true) },
-                    { "folder_name", JsonHelper.Prop("string", "FeatureManager folder to group inserted hardware.", "McMaster Hardware") },
-                    { "create_mates", JsonHelper.Prop("boolean", "Create Concentric ('Fastener_Axis') + Coincident mates.", true) },
-                    { "target_doc", JsonHelper.Prop("string", "Optional assembly title/path.") }
-                }, "stacks"),
+                    { "stacks", JsonHelper.ArrayProp("object", "Joint stack specs [{label, hole_component, holes:[[x,y,z],...], axis:[ax,ay,az], head_face_component, nut_face_component, bolt_pn, head_washer_pn, nut_washer_pn, nut_pn, jam_nut_pn, clock_angle_deg, lock_rotation}].") },
+                    { "mcmaster_pn", JsonHelper.Prop("string", "Single SKU mode: McMaster part number.") },
+                    { "description", JsonHelper.Prop("string", "Short description for BOM/search.", "Fastener") },
+                    { "part_path", JsonHelper.Prop("string", "Explicit path to McMaster .SLDPRT.") },
+                    { "hole_face_or_edge_tokens", JsonHelper.ArrayProp("string", "Target hole face/edge tokens.") },
+                    { "placements", JsonHelper.ArrayProp("object", "3D poses/mate targets [{position:[x,y,z], axis:[ax,ay,az], clock_angle_deg, hole_token, bearing_face_token, flip_mate, lock_rotation}].") },
+                    { "items", JsonHelper.ArrayProp("object", "Batch hardware items [{mcmaster_pn, description, part_path, placements, hole_face_or_edge_tokens, create_mates, folder_name}].") },
+                    { "units", JsonHelper.Prop("string", "Units: mm or in.") },
+                    { "library_dir", JsonHelper.Prop("string", "Hardware library folder.") },
+                    { "download_if_missing", JsonHelper.Prop("boolean", "Download missing McMaster .SLDPRT via Add-in.", true) },
+                    { "folder_name", JsonHelper.Prop("string", "FeatureManager folder name.", "McMaster Hardware") },
+                    { "create_mates", JsonHelper.Prop("boolean", "Create Concentric + Coincident mates.", true) },
+                    { "lock_rotation_or_clock_flat", JsonHelper.Prop("boolean", "Lock Concentric rotation.", false) },
+                    { "allow_placeholder_generation", JsonHelper.Prop("boolean", "Allow placeholder geometry if download unavailable.", false) },
+                    { "nominal_diameter_mm", JsonHelper.Prop("number", "Placeholder diameter (mm).", 5.0) },
+                    { "nominal_length_mm", JsonHelper.Prop("number", "Placeholder length (mm).", 10.0) },
+                    { "target_doc", JsonHelper.Prop("string", "Assembly title/path.") }
+                }),
                 Handler = args => FastenerStackInstaller.HandleInstallFastenerStack(swMgr, args)
             });
 
             host.RegisterTool(new McpToolDefinition
             {
-                Name = "sw_populate_mcmaster_hardware",
-                Description = "Populate genuine McMaster-Carr fasteners/inserts/washers/nuts into an active assembly (single SKU or batch via 'items' array), ensure 'Fastener_Axis' exists, apply 3D poses, create Concentric+Coincident mates (unlocked rotation unless hex-flat clocking is required), and group into 'McMaster Hardware'. Never generates placeholder geometry unless allow_placeholder_generation=true is explicitly passed.",
-                InputSchema = JsonHelper.Schema(new Dictionary<string, object>
-                {
-                    { "mcmaster_pn", JsonHelper.Prop("string", "McMaster-Carr part number (e.g. 94180A333, 93625A100, 91292A027).") },
-                    { "description", JsonHelper.Prop("string", "Short description for BOM/search context.", "Fastener") },
-                    { "part_path", JsonHelper.Prop("string", "Optional explicit path to a genuine downloaded McMaster .SLDPRT file.") },
-                    { "hole_face_or_edge_tokens", JsonHelper.ArrayProp("string", "Target cylindrical hole faces or circular edge tokens in the assembly (used when placements is not supplied).") },
-                    { "placements", JsonHelper.ArrayProp("object", "Optional 3D poses/mate targets: [{position:[x,y,z], axis:[ax,ay,az], clock_angle_deg, hole_token, bearing_face_token, flip_mate, lock_rotation}].") },
-                    { "items", JsonHelper.ArrayProp("object", "Batch mode: array of hardware item specs [{mcmaster_pn, description, part_path, placements, hole_face_or_edge_tokens, create_mates, folder_name, ...}] inserted inside one UI-suppressed transaction & single EditRebuild3().") },
-                    { "units", JsonHelper.Prop("string", "Units for placement coordinates: mm or in (defaults to active doc units).") },
-                    { "create_mates", JsonHelper.Prop("boolean", "Create Concentric ('Fastener_Axis') + Coincident mates when tokens are provided; leaves Concentric rotation unlocked unless hex clocking/lock is set.", true) },
-                    { "lock_rotation_or_clock_flat", JsonHelper.Prop("boolean", "Lock Concentric rotation (auto-enabled per placement when clock_angle_deg != 0).", false) },
-                    { "folder_name", JsonHelper.Prop("string", "FeatureManager folder name to group inserted hardware.", "McMaster Hardware") },
-                    { "allow_placeholder_generation", JsonHelper.Prop("boolean", "EXPLICIT USER APPROVAL ONLY: allow generating IModeler placeholder geometry if McMaster download is unavailable.", false) },
-                    { "nominal_diameter_mm", JsonHelper.Prop("number", "Nominal diameter in mm only when allow_placeholder_generation=true.", 5.0) },
-                    { "nominal_length_mm", JsonHelper.Prop("number", "Nominal length in mm only when allow_placeholder_generation=true.", 10.0) },
-                    { "library_dir", JsonHelper.Prop("string", "Optional folder to search/cache McMaster .SLDPRT files (defaults to <assy_dir>/Hardware).") },
-                    { "target_doc", JsonHelper.Prop("string", "Optional assembly title/path.") }
-                }),
-                Handler = args => HandlePopulateMcMaster(swMgr, args)
-            });
-
-            host.RegisterTool(new McpToolDefinition
-            {
                 Name = "sw_extract_mcmaster_and_shop_bom",
-                Description = "Extract a unified BOM listing McMaster-Carr SKUs, component quantities, custom properties (BOM_Desc, BOM_Role, PartNumber, Description, Material), and body dimensions from an assembly or multibody part.",
+                Description = "Extract BOM listing McMaster SKUs, quantities, custom properties, and body dimensions.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "target_doc", JsonHelper.Prop("string", "Optional document title/path.") },
-                    { "units", JsonHelper.Prop("string", "Units for part dimensions: in or mm.") },
-                    { "custom_property_names", JsonHelper.ArrayProp("string", "Optional custom property names to extract per component (defaults to [PartNumber, Description, BOM_Desc, BOM_Role, Material, Vendor]).") },
-                    { "include_excluded_from_bom", JsonHelper.Prop("boolean", "Also list components flagged ExcludeFromBOM = true.", false) }
+                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") },
+                    { "units", JsonHelper.Prop("string", "Units: in or mm.") },
+                    { "custom_property_names", JsonHelper.ArrayProp("string", "Custom property names to extract.") },
+                    { "include_excluded_from_bom", JsonHelper.Prop("boolean", "Include ExcludeFromBOM=true items.", false) }
                 }),
                 Handler = args => HandleExtractBom(swMgr, args)
             });
@@ -96,23 +81,24 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_create_exploded_assembly_view",
-                Description = "Create or update an exploded view on a SOLIDWORKS assembly configuration using explicit directional or compound multi-axis steps (SelectData.Mark = 1, automatic Chain1 AutoExplode cleanup, automatic or caller-supplied 3D explode-line route sketch generation, and 2D projected bounding-box overlap occlusion checks).",
+                Description = "Create/update an exploded assembly view with directional/compound steps, 3D explode lines, and 2D overlap checks.",
+                // Internal notes: uses SelectData.Mark = 1, clears Chain1 AutoExplode, and calls InsertExplodeLineSketch -> CreateLine.
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "configuration", JsonHelper.Prop("string", "Optional target assembly configuration name to activate (or create if create_configuration_if_missing is true).") },
-                    { "create_configuration_if_missing", JsonHelper.Prop("boolean", "Create 'configuration' on the assembly if it does not exist yet.", true) },
-                    { "explode_view_name", JsonHelper.Prop("string", "Optional custom name for the exploded view feature.") },
-                    { "clear_existing_steps", JsonHelper.Prop("boolean", "Clear any pre-existing or auto-populated Chain1 explode steps on the configuration before adding custom steps.", true) },
-                    { "auto_explode", JsonHelper.Prop("boolean", "Run AutoExplode only on small assemblies (<=20 components) when no manual steps are specified.", false) },
-                    { "show_exploded", JsonHelper.Prop("boolean", "Display the assembly in exploded state.", true) },
-                    { "steps", JsonHelper.ArrayProp("object", "Steps: [{component_name, component_names, distance, direction_index (0=X,1=Y,2=Z), axis ('+X'|'-Y'|'+Z'), reverse, vector:[dx,dy,dz], motions:[{axis,direction_index,distance,reverse}], explode_line, units}]. Supports compound multi-axis moves on the same component.") },
-                    { "create_explode_lines", JsonHelper.Prop("boolean", "Automatically generate 3D explode-line trajectories (InsertExplodeLineSketch -> CreateLine) along each step vector. Explicit caller-supplied 'explode_lines' are always drawn even when create_explode_lines is false.", true) },
-                    { "explode_lines", JsonHelper.ArrayProp("object", "Optional explicit 3D explode-line segments or polylines (always drawn even when create_explode_lines=false): [{from:[x1,y1,z1], to:[x2,y2,z2], waypoints:[[x0,y0,z0],[x1,y1,z1],[x2,y2,z2]], units}].") },
-                    { "check_projected_overlap", JsonHelper.Prop("boolean", "Run a 2D projected bounding-box overlap check in the exploded state to detect occluded components immediately.", true) },
-                    { "projection_view", JsonHelper.Prop("string", "Camera view name for the 2D projected bounding-box overlap check (e.g. '*Isometric', 'Back_Iso', 'Front_Iso', 'Left_Iso', 'Right_Iso', '*Front', '*Back', '*Top', '*Bottom', '*Left', '*Right').", "*Isometric") },
-                    { "projection_views", JsonHelper.ArrayProp("string", "Optional list of multiple camera views to check for 2D projected component overlaps (e.g. ['*Isometric', 'Back_Iso']).") },
-                    { "overlap_threshold_fraction", JsonHelper.Prop("number", "Minimum fraction (0..1) of the smaller component's 2D projected box area that must overlap to flag a pair.", 0.15) },
-                    { "target_doc", JsonHelper.Prop("string", "Optional assembly title/path.") }
+                    { "configuration", JsonHelper.Prop("string", "Target configuration name.") },
+                    { "create_configuration_if_missing", JsonHelper.Prop("boolean", "Create configuration if missing.", true) },
+                    { "explode_view_name", JsonHelper.Prop("string", "Exploded view feature name.") },
+                    { "clear_existing_steps", JsonHelper.Prop("boolean", "Clear existing explode steps before adding.", true) },
+                    { "auto_explode", JsonHelper.Prop("boolean", "Run AutoExplode on <=20-component assemblies when no steps given.", false) },
+                    { "show_exploded", JsonHelper.Prop("boolean", "Display assembly in exploded state.", true) },
+                    { "steps", JsonHelper.ArrayProp("object", "Steps [{component_name, component_names, distance, direction_index, axis, reverse, vector, motions, units}].") },
+                    { "create_explode_lines", JsonHelper.Prop("boolean", "Auto-generate 3D explode-line trajectories.", true) },
+                    { "explode_lines", JsonHelper.ArrayProp("object", "Explicit 3D explode lines [{from, to, waypoints, units}].") },
+                    { "check_projected_overlap", JsonHelper.Prop("boolean", "Check 2D projected bounding-box overlaps.", true) },
+                    { "projection_view", JsonHelper.Prop("string", "Camera view for overlap check.", "*Isometric") },
+                    { "projection_views", JsonHelper.ArrayProp("string", "Multiple camera views for overlap check.") },
+                    { "overlap_threshold_fraction", JsonHelper.Prop("number", "Min overlap fraction (0..1) to flag.", 0.15) },
+                    { "target_doc", JsonHelper.Prop("string", "Assembly title/path.") }
                 }),
                 Handler = args => HandleExplodedView(swMgr, args)
             });
@@ -120,75 +106,58 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_create_fabrication_drawing",
-                Description = "Generate a single-sheet or multi-sheet 2D .SLDDRW drawing / step-by-step assembly instruction guide (loads .slddrt sheet format via SetupSheet5 toggle/NewSheet4, cleans up and auto-fits title block text in EditTemplate, supports per-view configurations, custom camera views, Shaded With Edges via SetDisplayMode3, GetOutline auto-fit boxes, declarative BOM tables with height compaction, rail-distributed selective/delta ballooning, and automatic .PDF export).",
+                Description = "Generate a single- or multi-sheet .SLDDRW drawing / assembly guide with BOM, balloons, title block, and PDF export.",
+                // Internal notes: loads .slddrt via SetupSheet5 toggle/NewSheet4, cleans title block in EditTemplate, uses SetDisplayMode3, GetOutline auto-fit, SetColumnType3 + MoveRow + SetKeepLinkedToBOM.
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "source_model_path", JsonHelper.Prop("string", "Path to source .SLDPRT or .SLDASM (defaults to active doc path).") },
-                    { "mode", JsonHelper.Prop("string", "workshop_sheet, assembly_guide, sendcutsend_vendor, or machine_shop_vendor.", "workshop_sheet", new[] { "workshop_sheet", "assembly_guide", "sendcutsend_vendor", "machine_shop_vendor" }) },
-                    { "sheet_size", JsonHelper.Prop("string", "Paper size & default .slddrt format.", "tabloid_11x17", new[] { "letter_8_5x11", "letter_portrait", "tabloid_11x17", "c_landscape", "d_landscape" }) },
-                    { "sheet_format_path", JsonHelper.Prop("string", "Optional explicit .slddrt sheet format path (defaults to resolving 'b - landscape.slddrt' / 'a - landscape.slddrt' automatically).") },
-                    { "configuration", JsonHelper.Prop("string", "Optional default model configuration name for Sheet 1 views.") },
-                    { "display_mode", JsonHelper.Prop("string", "Default view display mode (shaded_with_edges uses SetDisplayMode3(false, swSHADED=3, false, true)).", "shaded_with_edges", new[] { "shaded_with_edges", "shaded", "hlr", "hlg", "wireframe" }) },
+                    { "source_model_path", JsonHelper.Prop("string", "Source .SLDPRT or .SLDASM path.") },
+                    { "mode", JsonHelper.Prop("string", "Drawing mode.", "workshop_sheet", new[] { "workshop_sheet", "assembly_guide", "sendcutsend_vendor", "machine_shop_vendor" }) },
+                    { "sheet_size", JsonHelper.Prop("string", "Paper size.", "tabloid_11x17", new[] { "letter_8_5x11", "letter_portrait", "tabloid_11x17", "c_landscape", "d_landscape" }) },
+                    { "sheet_format_path", JsonHelper.Prop("string", "Explicit .slddrt sheet format path.") },
+                    { "configuration", JsonHelper.Prop("string", "Default model configuration for Sheet 1.") },
+                    { "display_mode", JsonHelper.Prop("string", "Default view display mode.", "shaded_with_edges", new[] { "shaded_with_edges", "shaded", "hlr", "hlg", "wireframe" }) },
                     { "include_exploded_view", JsonHelper.Prop("boolean", "Add exploded isometric view if assembly.", true) },
-                    { "include_flat_pattern", JsonHelper.Prop("boolean", "Add flat pattern view if sheet metal part.", false) },
-                    { "sheets", JsonHelper.ArrayProp("object", "Optional multi-sheet step-by-step instruction specs: [{name, title, configuration, exploded, display_mode, views:[{view_name, source_model_path, configuration, exploded, display_mode, box:[xMin,yMin,xMax,yMax], box_units, position:[x,y], scale:[num,den], caption, balloon, balloon_layout:'top_bottom_rails'|'top_rail'|'bottom_rail'|'left_right_rails'|'square'|'circular', only_balloon_components, exclude_balloon_components, link_to_bom}], bom:{...}, notes:[...], note_specs:[{text,x,y,font_height_mm,bold}], title_block:{...}}].") },
-                    { "bom", JsonHelper.Prop("object", "Optional declarative BOM table spec for Sheet 1: {view_name, configuration, bom_type, anchor_type, position:[x,y], font_height_mm, row_height_mm, header_row_height_mm, max_height_mm, columns:[{type:'item'|'custom_property'|'part_number'|'quantity', property_name, title, width_mm}], link_all_views}.") },
-                    { "only_balloon_components", JsonHelper.ArrayProp("string", "Optional selective/delta component list to balloon on the default sheet.") },
-                    { "exclude_balloon_components", JsonHelper.ArrayProp("string", "Optional component list to exclude from ballooning on the default sheet.") },
-                    { "title_block", JsonHelper.Prop("object", "Optional title-block fields applied during automatic EditTemplate() cleanup: {dwg_no, title, rev, material, finish, company, units_note, shop_note, shop_note_position:[x,y], title_font_height_mm, company_font_height_mm, dwg_no_font_height_mm, shop_note_font_height_mm}.") },
-                    { "save_drw_path", JsonHelper.Prop("string", "Optional .SLDDRW output path (defaults to <source_model_stem>.SLDDRW).") },
-                    { "export_pdf", JsonHelper.Prop("boolean", "Automatically export a multi-sheet .PDF alongside the .SLDDRW (drawings and PDF documentation are exempt from the manufacturing artifact gate).", true) },
-                    { "export_pdf_path", JsonHelper.Prop("string", "Optional .PDF output path (defaults to <save_drw_or_source_stem>.pdf when export_pdf is true).") }
+                    { "include_flat_pattern", JsonHelper.Prop("boolean", "Add flat pattern view if sheet metal.", false) },
+                    { "sheets", JsonHelper.ArrayProp("object", "Multi-sheet specs [{name, title, configuration, exploded, display_mode, views, bom, notes, note_specs, title_block}].") },
+                    { "bom", JsonHelper.Prop("object", "Declarative BOM table spec for Sheet 1.") },
+                    { "only_balloon_components", JsonHelper.ArrayProp("string", "Components to balloon on default sheet.") },
+                    { "exclude_balloon_components", JsonHelper.ArrayProp("string", "Components to exclude from ballooning.") },
+                    { "title_block", JsonHelper.Prop("object", "Title-block fields {dwg_no, title, rev, material, finish, company, units_note, shop_note, ...}.") },
+                    { "save_drw_path", JsonHelper.Prop("string", "Output .SLDDRW path.") },
+                    { "export_pdf", JsonHelper.Prop("boolean", "Export multi-sheet .PDF.", true) },
+                    { "export_pdf_path", JsonHelper.Prop("string", "Output .PDF path.") }
                 }),
                 Handler = args => HandleCreateDrawing(swMgr, args)
             });
 
             host.RegisterTool(new McpToolDefinition
             {
-                Name = "sw_insert_bom_table",
-                Description = "Insert, customize, compact, and canonically sort a SOLIDWORKS drawing BOM table declaratively (explicitly binds BomFeature.Configuration, preserves Quantity columns, supports custom-property columns via SetColumnType3 + SetColumnCustomProperty, compacts row/font heights to fit max_height_mm, sorts canonically by OEM -> Manufactured [by technique, then size] -> Fasteners [Threaded Inserts -> Screws -> Bolts -> Washers -> Nuts] via MoveRow, and links views across sheets via SetKeepLinkedToBOM).",
-                InputSchema = JsonHelper.Schema(new Dictionary<string, object>
-                {
-                    { "target_doc", JsonHelper.Prop("string", "Optional drawing (.SLDDRW) title/path.") },
-                    { "sheet_name", JsonHelper.Prop("string", "Optional target sheet name (defaults to current sheet).") },
-                    { "view_name", JsonHelper.Prop("string", "Optional drawing view name to attach the BOM table to (defaults to first model view on the sheet).") },
-                    { "configuration", JsonHelper.Prop("string", "Optional model configuration name (explicitly bound to IBomFeature.Configuration; defaults to anchor view's ReferencedConfiguration).") },
-                    { "bom_type", JsonHelper.Prop("string", "BOM hierarchy type.", "top_level_only", new[] { "top_level_only", "parts_only", "indented" }) },
-                    { "anchor_type", JsonHelper.Prop("string", "Corner anchor type.", "top_right", new[] { "top_right", "top_left", "bottom_right", "bottom_left" }) },
-                    { "position", JsonHelper.ArrayProp("number", "Optional [x, y] placement coordinates (normalized 0..1 sheet fraction if <=1.0, mm if >1.5, or meters).") },
-                    { "table_template_path", JsonHelper.Prop("string", "Optional .sldbomtbt path (defaults to resolving bom-standard.sldbomtbt).") },
-                    { "columns", JsonHelper.ArrayProp("object", "Declarative BOM column specs: [{type:'item'|'custom_property'|'part_number'|'quantity', property_name:'BOM_Desc', title:'COMPONENT / DESCRIPTION', width_mm:75}].") },
-                    { "font_height_mm", JsonHelper.Prop("number", "Optional BOM text font height in mm (e.g. 2.0). Automatically compacted when max_height_mm is provided.", 0.0) },
-                    { "row_height_mm", JsonHelper.Prop("number", "Optional BOM data row height in mm (e.g. 4.2). Automatically compacted when max_height_mm is provided.", 0.0) },
-                    { "header_row_height_mm", JsonHelper.Prop("number", "Optional BOM header row height in mm (e.g. 5.0).", 0.0) },
-                    { "max_height_mm", JsonHelper.Prop("number", "Optional maximum allowed total BOM table height in mm. When exceeded, automatically compacts font_height_mm and row_height_mm so the entire table fits within max_height_mm.", 0.0) },
-                    { "sort_canonical", JsonHelper.Prop("boolean", "Automatically sort BOM rows by OEM parts -> Manufactured parts (by manufacturing technique, then size) -> Fasteners (Threaded Inserts -> Screws -> Bolts -> Washers -> Nuts) and renumber Item 1..N.", true) },
-                    { "link_all_views", JsonHelper.Prop("boolean", "Link every drawing view across all sheets to this BOM via IView.SetKeepLinkedToBOM.", true) },
-                    { "link_views", JsonHelper.ArrayProp("string", "Optional specific view names to link to this BOM via IView.SetKeepLinkedToBOM.") },
-                    { "export_pdf", JsonHelper.Prop("boolean", "Automatically re-export the drawing .PDF after inserting/updating the BOM.", true) },
-                    { "export_pdf_path", JsonHelper.Prop("string", "Optional .PDF output path.") }
-                }),
-                Handler = args => HandleInsertBomTable(swMgr, args)
-            });
-
-            host.RegisterTool(new McpToolDefinition
-            {
                 Name = "sw_add_drawing_callouts_and_bom",
-                Description = "Add shop notes, positioned callouts, declarative BOM tables, rail-distributed selective/delta balloons (with GetOutline top/bottom rails), sheet format toggle reload (swDwgTemplateBsize -> swDwgTemplateCustom), or auto-fitted title-block cleanup onto a SOLIDWORKS drawing and auto-export PDF.",
+                Description = "Add notes, BOM tables (with canonical sorting & view linking), selective balloons, title-block cleanup, or sheet format reload to a drawing and export PDF.",
+                // Internal notes: SetupSheet5 swDwgTemplateBsize -> swDwgTemplateCustom toggle, SetColumnType3 + SetColumnCustomProperty + MoveRow + SetKeepLinkedToBOM.
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "sheet_name", JsonHelper.Prop("string", "Optional sheet name to activate first.") },
-                    { "reload_sheet_format", JsonHelper.Prop("boolean", "Force-refresh deleted or stale template notes by toggling SetupSheet5 (swDwgTemplateBsize -> swDwgTemplateCustom).", false) },
-                    { "sheet_format_path", JsonHelper.Prop("string", "Optional .slddrt sheet format path when reloading the sheet format (defaults to b - landscape.slddrt / active sheet size format).") },
-                    { "shop_notes", JsonHelper.ArrayProp("string", "Text notes to place on the drawing sheet (e.g. Domino/Forstner/clamp/material/step specs).") },
-                    { "note_specs", JsonHelper.ArrayProp("object", "Positioned text notes: [{text, x, y, units, font_height_mm, bold}].") },
-                    { "bom", JsonHelper.Prop("object", "Optional declarative BOM table spec (same schema as sw_insert_bom_table).") },
-                    { "balloon_views", JsonHelper.ArrayProp("object", "Optional selective/auto balloon specs: [{view_name, only_balloon_components:[...], exclude_balloon_components:[...], layout:'top_bottom_rails'|'top_rail'|'bottom_rail'|'left_right_rails'|'square'|'circular'|'top'|'bottom'|'left'|'right', rail_offset_mm:8.0, min_spacing_mm:10.0, insert_magnetic_line:false}].") },
-                    { "title_block", JsonHelper.Prop("object", "Optional title-block cleanup & auto-fitted fields: {dwg_no, title, rev, material, finish, company, units_note, shop_note, shop_note_position:[x,y], title_font_height_mm, company_font_height_mm, dwg_no_font_height_mm, shop_note_font_height_mm}.") },
+                    { "sheet_name", JsonHelper.Prop("string", "Sheet name to activate.") },
+                    { "reload_sheet_format", JsonHelper.Prop("boolean", "Force-refresh template notes via sheet format reload.", false) },
+                    { "sheet_format_path", JsonHelper.Prop("string", "Explicit .slddrt sheet format path.") },
+                    { "shop_notes", JsonHelper.ArrayProp("string", "Text notes to place on sheet.") },
+                    { "note_specs", JsonHelper.ArrayProp("object", "Positioned notes [{text, x, y, units, font_height_mm, bold}].") },
+                    { "bom", JsonHelper.Prop("object", "BOM table spec {view_name, configuration, bom_type, anchor_type, position, table_template_path, columns, font_height_mm, row_height_mm, header_row_height_mm, max_height_mm, sort_canonical, link_all_views, link_views}.") },
+                    { "view_name", JsonHelper.Prop("string", "BOM anchor view name (when passing top-level BOM args).") },
+                    { "configuration", JsonHelper.Prop("string", "BOM model configuration (when passing top-level BOM args).") },
+                    { "bom_type", JsonHelper.Prop("string", "BOM type (when passing top-level BOM args).", "top_level_only", new[] { "top_level_only", "parts_only", "indented" }) },
+                    { "anchor_type", JsonHelper.Prop("string", "BOM anchor corner.", "top_right", new[] { "top_right", "top_left", "bottom_right", "bottom_left" }) },
+                    { "position", JsonHelper.ArrayProp("number", "BOM [x,y] placement.") },
+                    { "columns", JsonHelper.ArrayProp("object", "BOM column specs.") },
+                    { "max_height_mm", JsonHelper.Prop("number", "Max BOM height (mm) for auto-compaction.", 0.0) },
+                    { "sort_canonical", JsonHelper.Prop("boolean", "Sort BOM rows canonically.", true) },
+                    { "link_all_views", JsonHelper.Prop("boolean", "Link all drawing views to BOM.", true) },
+                    { "balloon_views", JsonHelper.ArrayProp("object", "Balloon specs [{view_name, only_balloon_components, exclude_balloon_components, layout, rail_offset_mm, min_spacing_mm, insert_magnetic_line}].") },
+                    { "title_block", JsonHelper.Prop("object", "Title-block fields {dwg_no, title, rev, material, finish, company, units_note, shop_note, ...}.") },
                     { "insert_bend_table", JsonHelper.Prop("boolean", "Insert bend table on flat-pattern view.", false) },
-                    { "export_pdf", JsonHelper.Prop("boolean", "Automatically export/update the drawing .PDF (exempt from manufacturing gate).", true) },
-                    { "export_pdf_path", JsonHelper.Prop("string", "Optional .PDF output path.") },
-                    { "target_doc", JsonHelper.Prop("string", "Optional drawing title/path.") }
+                    { "export_pdf", JsonHelper.Prop("boolean", "Export/update drawing .PDF.", true) },
+                    { "export_pdf_path", JsonHelper.Prop("string", "Output .PDF path.") },
+                    { "target_doc", JsonHelper.Prop("string", "Drawing title/path.") }
                 }),
                 Handler = args => HandleAddDrawingCallouts(swMgr, args)
             });
@@ -298,11 +267,22 @@ namespace SolidWorksMcpServer.Tools
 
             if (string.IsNullOrEmpty(partPath) && downloadIfMissing)
             {
-                bridgeResult = AssemblyGeometryHelper.InvokeMcMasterBridge(app, "download", cleanPn, query, libDir, 25000);
-                if (JsonHelper.GetBool(bridgeResult, "ok", false))
+                try
                 {
-                    partPath = JsonHelper.GetString(bridgeResult, "part_path");
-                    source = JsonHelper.GetString(bridgeResult, "source", "mcmaster_addin_download");
+                    bridgeResult = AssemblyGeometryHelper.InvokeMcMasterBridge(app, "download", cleanPn, query, libDir, 25000);
+                    if (JsonHelper.GetBool(bridgeResult, "ok", false))
+                    {
+                        partPath = JsonHelper.GetString(bridgeResult, "part_path");
+                        source = JsonHelper.GetString(bridgeResult, "source", "mcmaster_addin_download");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    bridgeResult = new Dictionary<string, object>
+                    {
+                        { "ok", false },
+                        { "error", "McMaster Add-in bridge invocation failed: " + ex.Message }
+                    };
                 }
             }
 
@@ -313,12 +293,24 @@ namespace SolidWorksMcpServer.Tools
                     { "mcmaster_pn", cleanPn },
                     { "ok", false },
                     { "part_path", null },
-                    { "error", string.Format("Genuine McMaster-Carr .SLDPRT for '{0}' was not found in '{1}' and could not be auto-downloaded via the McMaster SOLIDWORKS Add-in.", cleanPn, libDir) },
+                    { "error", string.Format("Genuine McMaster-Carr .SLDPRT for '{0}' was not found in '{1}' and could not be auto-downloaded via the McMaster SOLIDWORKS Add-in. Verify the part number, sign into the McMaster-Carr Add-in inside SOLIDWORKS, or place '{0}.SLDPRT' in '{1}'.", cleanPn, libDir) },
                     { "mcmaster_addin_response", bridgeResult }
                 };
             }
 
-            FastenerPartProfile profile = prepareAxis ? AssemblyGeometryHelper.EnsureFastenerAxisAndInspect(app, partPath) : null;
+            FastenerPartProfile profile = null;
+            string inspectWarning = null;
+            if (prepareAxis)
+            {
+                try
+                {
+                    profile = AssemblyGeometryHelper.EnsureFastenerAxisAndInspect(app, partPath);
+                }
+                catch (Exception ex)
+                {
+                    inspectWarning = "Fastener_Axis inspection warning: " + ex.Message;
+                }
+            }
             McMasterCatalogItem catItem = AssemblyGeometryHelper.FindCatalogItemByPartNumber(cleanPn);
             double targetLen = expectedLengthMm > 0.0 ? expectedLengthMm : (catItem != null ? catItem.NominalLengthMm : 0.0);
 
@@ -370,21 +362,38 @@ namespace SolidWorksMcpServer.Tools
 
         private static McpToolResult HandleSearchAndDownloadMcMaster(SwConnectionManager swMgr, Dictionary<string, object> args)
         {
-            ISldWorks app = swMgr.GetApp();
-            IModelDoc2 doc = null;
-            try { doc = swMgr.RequireModel(JsonHelper.GetString(args, "target_doc")); } catch { }
+            try
+            {
+                ISldWorks app = swMgr.GetApp();
+                IModelDoc2 doc = null;
+                try { doc = swMgr.RequireModel(JsonHelper.GetString(args, "target_doc")); } catch { }
 
-            string pn = (JsonHelper.GetString(args, "mcmaster_pn") ?? string.Empty).Trim().ToUpperInvariant();
-            List<string> batchPns = JsonHelper.GetStringList(args, "mcmaster_pns");
-            List<object> batchSpecs = JsonHelper.GetList(args, "specs");
-            double singleExpectedLenMm = JsonHelper.GetDouble(args, "expected_length_mm", 0.0);
-            string query = JsonHelper.GetString(args, "query", string.Empty);
-            string material = JsonHelper.GetString(args, "material", "18-8 Stainless Steel");
-            string nutStyle = JsonHelper.GetString(args, "nut_style", string.Empty);
-            string libDir = ResolveHardwareLibraryDir(doc, JsonHelper.GetString(args, "library_dir"));
-            bool downloadIfMissing = JsonHelper.GetBool(args, "download_if_missing", true);
-            bool prepareAxis = JsonHelper.GetBool(args, "prepare_fastener_axis", true);
-            Directory.CreateDirectory(libDir);
+                string pn = (JsonHelper.GetString(args, "mcmaster_pn") ?? string.Empty).Trim().ToUpperInvariant();
+                List<string> batchPns = JsonHelper.GetStringList(args, "mcmaster_pns");
+                List<object> batchSpecs = JsonHelper.GetList(args, "specs");
+                double singleExpectedLenMm = JsonHelper.GetDouble(args, "expected_length_mm", 0.0);
+                string query = JsonHelper.GetString(args, "query", string.Empty);
+                string material = JsonHelper.GetString(args, "material", "18-8 Stainless Steel");
+                string nutStyle = JsonHelper.GetString(args, "nut_style", string.Empty);
+                string libDir = ResolveHardwareLibraryDir(doc, JsonHelper.GetString(args, "library_dir"));
+                bool downloadIfMissing = JsonHelper.GetBool(args, "download_if_missing", true);
+                bool prepareAxis = JsonHelper.GetBool(args, "prepare_fastener_axis", true);
+
+                if (string.IsNullOrEmpty(pn) && batchPns.Count == 0 && batchSpecs.Count == 0 && string.IsNullOrWhiteSpace(query))
+                {
+                    return McpToolResult.Error(
+                        "Provide 'mcmaster_pn', 'mcmaster_pns', 'specs', or a search 'query' (e.g. 'M6x20mm SHCS').");
+                }
+
+                try
+                {
+                    Directory.CreateDirectory(libDir);
+                }
+                catch (Exception dirEx)
+                {
+                    return McpToolResult.Error(
+                        "Failed to create McMaster library directory '" + libDir + "': " + dirEx.Message);
+                }
 
             // Batch mode: specs or mcmaster_pns
             if (batchSpecs.Count > 0 || batchPns.Count > 0)
@@ -486,7 +495,19 @@ namespace SolidWorksMcpServer.Tools
                     searchTerm = (material + " " + searchTerm).Trim();
                 }
 
-                Dictionary<string, object> bridgeSearch = AssemblyGeometryHelper.InvokeMcMasterBridge(app, "search", "", searchTerm, libDir, 12000);
+                Dictionary<string, object> bridgeSearch;
+                try
+                {
+                    bridgeSearch = AssemblyGeometryHelper.InvokeMcMasterBridge(app, "search", "", searchTerm, libDir, 12000);
+                }
+                catch (Exception ex)
+                {
+                    bridgeSearch = new Dictionary<string, object>
+                    {
+                        { "ok", false },
+                        { "error", "McMaster Add-in search failed: " + ex.Message }
+                    };
+                }
                 List<object> cachedCatalog = new List<object>();
                 foreach (McMasterCatalogItem c in catalogMatches)
                 {
@@ -501,6 +522,19 @@ namespace SolidWorksMcpServer.Tools
                         description = c.Description,
                         cached_path = cached
                     });
+                }
+                bool bridgeOk = JsonHelper.GetBool(bridgeSearch, "ok", false);
+                if (!bridgeOk && cachedCatalog.Count == 0)
+                {
+                    return McpToolResult.Error(
+                        string.Format("McMaster-Carr search for '{0}' returned no local catalog matches and the McMaster Add-in search failed.", searchTerm),
+                        new
+                        {
+                            query = searchTerm,
+                            material = material,
+                            library_dir = libDir,
+                            mcmaster_addin_search = bridgeSearch
+                        });
                 }
                 return McpToolResult.JsonText(new
                 {
@@ -519,7 +553,7 @@ namespace SolidWorksMcpServer.Tools
             if (!singleOk)
             {
                 return McpToolResult.Error(
-                    string.Format("Genuine McMaster-Carr .SLDPRT for '{0}' was not found in '{1}' and could not be auto-downloaded via the McMaster SOLIDWORKS Add-in.", pn, libDir),
+                    JsonHelper.GetString(singleRes, "error", string.Format("Genuine McMaster-Carr .SLDPRT for '{0}' was not found in '{1}'.", pn, libDir)),
                     new
                     {
                         mcmaster_pn = pn,
@@ -539,6 +573,13 @@ namespace SolidWorksMcpServer.Tools
                 geometry_verification = singleRes["geometry_verification"],
                 catalog_matches_18_8 = catalogMatches
             });
+            }
+            catch (Exception ex)
+            {
+                return McpToolResult.Error(
+                    "McMaster-Carr search/download failed: " + ex.Message + ". Verify SOLIDWORKS and the McMaster-Carr Add-in are running, or pass an explicit local 'library_dir' containing <PN>.SLDPRT.",
+                    new { exception_type = ex.GetType().Name });
+            }
         }
 
         private class ResolvedMcMasterItem
@@ -820,7 +861,7 @@ namespace SolidWorksMcpServer.Tools
             };
         }
 
-        private static McpToolResult HandlePopulateMcMaster(SwConnectionManager swMgr, Dictionary<string, object> args)
+        internal static McpToolResult HandlePopulateMcMaster(SwConnectionManager swMgr, Dictionary<string, object> args)
         {
             IModelDoc2 doc = swMgr.RequireModel(JsonHelper.GetString(args, "target_doc"));
             if (!(doc is IAssemblyDoc assy))
@@ -4315,6 +4356,10 @@ namespace SolidWorksMcpServer.Tools
             }
 
             Dictionary<string, object> bomSpec = JsonHelper.GetDict(args, "bom");
+            if (bomSpec == null && (args.ContainsKey("columns") || args.ContainsKey("bom_type") || args.ContainsKey("table_template_path") || args.ContainsKey("anchor_type") || args.ContainsKey("max_height_mm")))
+            {
+                bomSpec = args;
+            }
             Dictionary<string, object> bomReport = null;
             if (bomSpec != null)
             {

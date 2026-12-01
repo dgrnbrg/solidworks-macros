@@ -226,6 +226,7 @@ class TestPluginArtifactsAndCatalogs(unittest.TestCase):
 
     def test_all_nine_skills_present_and_valid(self) -> None:
         expected = {
+            "solidworks",
             "solidworks-cad-modeling",
             "solidworks-fixtures-and-imports",
             "solidworks-feature-tree-hygiene",
@@ -322,10 +323,14 @@ class TestPluginArtifactsAndCatalogs(unittest.TestCase):
         self.assertIn("TransformPointFast", (REPO_ROOT / "src" / "SolidWorksMcpServer" / "Core" / "SwConnectionManager.cs").read_text(encoding="utf-8"))
         self.assertIn("ProjectModelToSketch2D", helper_cs)
 
-        ui_m = re.search(r"internal UiUpdateScope\(IModelDoc2 doc\).*?public void Dispose\(\)", helper_cs, re.S)
+        ui_m = re.search(
+            r"internal UiUpdateScope\(IModelDoc2 doc,\s*bool suppressFeatureTree\s*=\s*true\).*?public void Dispose\(\)",
+            helper_cs,
+            re.S,
+        )
         self.assertIsNotNone(ui_m, "UiUpdateScope constructor must exist in SwHelper.cs")
         self.assertIn("MaskNonMdiControlBarsVisible", ui_m.group(0))
-        self.assertIn("if (doc is IAssemblyDoc)", ui_m.group(0))
+        self.assertIn("(doc is IAssemblyDoc || doc is IPartDoc)", ui_m.group(0))
 
         mop_m = re.search(r"public static IFeature MakeOffsetPlane\(.*?altConstraint", helper_cs, re.S)
         self.assertIsNotNone(mop_m, "MakeOffsetPlane must exist in SwHelper.cs")
@@ -412,12 +417,12 @@ class TestPluginArtifactsAndCatalogs(unittest.TestCase):
 
         for tok in (
             "configure_bom_and_properties",
-            "sw_insert_bom_table",
             "sw_capture_drawing_sheets",
             "sort_canonical",
         ):
             self.assertIn(tok, cad_skill_text)
             self.assertIn(tok, rules_text)
+        self.assertIn("sw_add_drawing_callouts_and_bom", rules_text)
 
 
 class TestSolidWorksMcpStdioServer(unittest.TestCase):
@@ -907,8 +912,10 @@ class TestSolidWorksMcpStdioServer(unittest.TestCase):
         self.assertTrue(by_id[1]["result"].get("instructions"), "initialize must return instructions for Antigravity")
 
         tools = by_id[2]["result"]["tools"]
-        self.assertEqual(len(tools), 54, f"Expected 54 MCP tools, found {len(tools)}")
+        self.assertEqual(len(tools), 53, f"Expected 53 MCP tools, found {len(tools)}")
         tool_names = {t["name"] for t in tools}
+        self.assertNotIn("sw_insert_bom_table", tool_names)
+        self.assertNotIn("sw_populate_mcmaster_hardware", tool_names)
         for t in tools:
             self.assertLessEqual(
                 len(t["name"]),
@@ -916,7 +923,14 @@ class TestSolidWorksMcpStdioServer(unittest.TestCase):
                 f"Tool name '{t['name']}' exceeds 33 chars (64-char Antigravity prefix limit risk)",
             )
             self.assertIn("properties", t["inputSchema"])
-            self.assertIn("agent_id", t["inputSchema"]["properties"])
+            if t["name"] == "sw_connect_status":
+                self.assertIn("agent_id", t["inputSchema"]["properties"])
+            else:
+                self.assertNotIn(
+                    "agent_id",
+                    t["inputSchema"]["properties"],
+                    f"Non-connect tool '{t['name']}' must not expose agent_id in inputSchema",
+                )
 
         for required_tool in (
             "sw_connect_status",
@@ -934,11 +948,9 @@ class TestSolidWorksMcpStdioServer(unittest.TestCase):
             "sw_create_airflow_loft_or_sweep",
             "sw_create_gridfinity",
             "sw_search_and_download_mcmaster",
-            "sw_populate_mcmaster_hardware",
             "sw_install_fastener_stack",
             "sw_create_exploded_assembly_view",
             "sw_create_fabrication_drawing",
-            "sw_insert_bom_table",
             "sw_add_drawing_callouts_and_bom",
             "sw_create_scs_sheet_metal_base",
             "sw_organize_feature_tree",
@@ -950,6 +962,7 @@ class TestSolidWorksMcpStdioServer(unittest.TestCase):
             "sw_route_cable_or_loom",
             "sw_verify_motion_stroke",
             "sw_execute_csharp",
+            "sw_inspect_helpers",
         ):
             self.assertIn(required_tool, tool_names)
 
@@ -976,14 +989,18 @@ class TestSolidWorksMcpStdioServer(unittest.TestCase):
         for prop in ("prepare_fastener_axis", "material", "nut_style", "mcmaster_pns", "specs", "expected_length_mm"):
             self.assertIn(prop, search_tool["inputSchema"]["properties"])
 
-        pop_tool = next(t for t in tools if t["name"] == "sw_populate_mcmaster_hardware")
-        for prop in ("allow_placeholder_generation", "create_mates", "placements", "items"):
-            self.assertIn(prop, pop_tool["inputSchema"]["properties"])
-        self.assertFalse(pop_tool["inputSchema"]["properties"]["allow_placeholder_generation"]["default"])
-
         stack_tool = next(t for t in tools if t["name"] == "sw_install_fastener_stack")
-        for prop in ("stacks", "download_if_missing", "folder_name", "create_mates"):
+        for prop in (
+            "stacks",
+            "download_if_missing",
+            "folder_name",
+            "create_mates",
+            "allow_placeholder_generation",
+            "placements",
+            "items",
+        ):
             self.assertIn(prop, stack_tool["inputSchema"]["properties"])
+        self.assertFalse(stack_tool["inputSchema"]["properties"]["allow_placeholder_generation"]["default"])
 
         clr_tool = next(t for t in tools if t["name"] == "sw_measure_clearance")
         for prop in (
@@ -1120,32 +1137,12 @@ class TestSolidWorksMcpStdioServer(unittest.TestCase):
         self.assertIn("assembly_guide", drw_props["mode"]["enum"])
         self.assertTrue(drw_props["export_pdf"]["default"])
 
-        bom_tool = next(t for t in tools if t["name"] == "sw_insert_bom_table")
-        bom_props = bom_tool["inputSchema"]["properties"]
-        for prop in (
-            "sheet_name",
-            "view_name",
-            "configuration",
-            "columns",
-            "font_height_mm",
-            "row_height_mm",
-            "header_row_height_mm",
-            "max_height_mm",
-            "sort_canonical",
-            "link_all_views",
-            "link_views",
-            "export_pdf",
-        ):
-            self.assertIn(prop, bom_props)
-        self.assertTrue(bom_props["sort_canonical"]["default"])
-        self.assertTrue(bom_props["link_all_views"]["default"])
-        self.assertTrue(bom_props["export_pdf"]["default"])
-
         callouts_tool = next(t for t in tools if t["name"] == "sw_add_drawing_callouts_and_bom")
         callouts_props = callouts_tool["inputSchema"]["properties"]
         for prop in ("reload_sheet_format", "sheet_format_path", "balloon_views", "title_block", "bom", "export_pdf"):
             self.assertIn(prop, callouts_props)
         self.assertFalse(callouts_props["reload_sheet_format"]["default"])
+        self.assertIn("sort_canonical", json.dumps(callouts_props["bom"]))
 
         cap_sheets_tool = next(t for t in tools if t["name"] == "sw_capture_drawing_sheets")
         for prop in ("target_doc", "sheets", "panel_width_px", "panel_height_px", "save_png_path", "save_per_sheet_pngs"):
@@ -1170,7 +1167,7 @@ class TestSolidWorksMcpStdioServer(unittest.TestCase):
         r5_payload = json.loads(by_id[5]["result"]["content"][0]["text"])
         self.assertFalse(by_id[5]["result"]["isError"], f"Roslyn compile failed: {r5_payload}")
         self.assertTrue(r5_payload["compiled"])
-        self.assertEqual(r5_payload["compiler"], "roslyn_latest")
+        self.assertIn(r5_payload["compiler"], ("roslyn_latest", "roslyn_shared", "roslyn_disk_cache"))
 
         # Static guard tests (swUserDecision and EditDelete)
         self.assertTrue(by_id[6]["result"]["isError"])
@@ -1313,6 +1310,8 @@ class TestSolidWorksMcpStdioServer(unittest.TestCase):
 
         self.assertFalse(by_id[99]["result"]["isError"])
         r99_payload = json.loads(by_id[99]["result"]["content"][0]["text"])
+        if r99_payload.get("spilled") and r99_payload.get("saved_full_output_path"):
+            r99_payload = json.loads(Path(r99_payload["saved_full_output_path"]).read_text(encoding="utf-8"))
         self.assertTrue(r99_payload["lock_acquired"])
         self.assertTrue(r99_payload["session_lock"]["is_locked"])
         self.assertEqual(r99_payload["session_lock"]["agent_id"], "test-agent-1")
@@ -1454,22 +1453,44 @@ class TestSolidWorksMcpStdioServer(unittest.TestCase):
             self.assertEqual(lines[-1]["exit_code_hex"], "0x800706BA")
             self.assertEqual(lines[-1]["tool_name"], "sw_execute_csharp")
             status_payload = json.loads(by_id[3]["result"]["content"][0]["text"])
+            if status_payload.get("spilled") and status_payload.get("saved_full_output_path"):
+                status_payload = json.loads(Path(status_payload["saved_full_output_path"]).read_text(encoding="utf-8"))
             self.assertGreaterEqual(status_payload["worker_crash_history"]["total_recorded_crashes"], 1)
 
     def test_multi_agent_session_lock_claim_block_expiry_and_force_override(self) -> None:
         if not MCP_EXE.exists():
             raise unittest.SkipTest(f"MCP executable not built yet: {MCP_EXE}")
 
+        # 0: Implicit auto-claim lock behavior on first unlocked call
+        with tempfile.TemporaryDirectory() as auto_td:
+            auto_resps = self._run_rpc_sequence([
+                {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}},
+                {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {"name": "sw_audit_dfm", "arguments": {"process": "sheet_metal_sendcutsend", "material": "5052_aluminum", "thickness_in": 0.063}},
+                },
+                {
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "tools/call",
+                    "params": {"name": "sw_connect_status", "arguments": {"launch_if_closed": False}},
+                },
+            ], extra_env={"SOLIDWORKS_MCP_LOCK_DIR": auto_td})
+            auto_by_id = {r["id"]: r for r in auto_resps if "id" in r}
+            self.assertFalse(auto_by_id[2]["result"]["isError"])
+            self.assertFalse(auto_by_id[3]["result"]["isError"])
+            auto_status = json.loads(auto_by_id[3]["result"]["content"][0]["text"])
+            if auto_status.get("spilled") and auto_status.get("saved_full_output_path"):
+                auto_status = json.loads(Path(auto_status["saved_full_output_path"]).read_text(encoding="utf-8"))
+            self.assertTrue(auto_status["session_lock"]["is_locked"])
+            self.assertTrue(str(auto_status["session_lock"]["agent_id"]).startswith("stdio-"))
+
         reqs = [
             {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}},
             {"jsonrpc": "2.0", "method": "notifications/initialized"},
-            # A: Unclaimed tool call must fail with lock_required
-            {
-                "jsonrpc": "2.0",
-                "id": 2,
-                "method": "tools/call",
-                "params": {"name": "sw_audit_dfm", "arguments": {"process": "sheet_metal_sendcutsend", "material": "5052_aluminum", "thickness_in": 0.063}},
-            },
             # B: Agent A claims lock
             {
                 "jsonrpc": "2.0",
@@ -1539,33 +1560,34 @@ class TestSolidWorksMcpStdioServer(unittest.TestCase):
             resps = self._run_rpc_sequence(reqs, extra_env={"SOLIDWORKS_MCP_LOCK_DIR": td})
             by_id = {r["id"]: r for r in resps if "id" in r}
 
-            self.assertTrue(by_id[2]["result"]["isError"])
-            p2 = json.loads(by_id[2]["result"]["content"][0]["text"])
-            self.assertTrue(p2["details"]["lock_required"])
+            def _unwrap(msg_id: int) -> dict:
+                d = json.loads(by_id[msg_id]["result"]["content"][0]["text"])
+                if d.get("spilled") and d.get("saved_full_output_path"):
+                    return json.loads(Path(d["saved_full_output_path"]).read_text(encoding="utf-8"))
+                return d
 
             self.assertFalse(by_id[3]["result"]["isError"])
-            p3 = json.loads(by_id[3]["result"]["content"][0]["text"])
+            p3 = _unwrap(3)
             self.assertTrue(p3["lock_acquired"])
             self.assertEqual(p3["session_lock"]["agent_id"], "agent-alpha")
 
             self.assertTrue(by_id[4]["result"]["isError"])
-            p4 = json.loads(by_id[4]["result"]["content"][0]["text"])
+            p4 = _unwrap(4)
             self.assertTrue(p4["locked_by_other_agent"])
             self.assertIn("agent-alpha", p4["error"])
             self.assertIn("Modeling Z carriage", p4["error"])
 
             self.assertTrue(by_id[5]["result"]["isError"])
-            p5 = json.loads(by_id[5]["result"]["content"][0]["text"])
+            p5 = _unwrap(5)
             self.assertTrue(p5["details"]["locked_by_other_agent"])
 
-            self.assertTrue(by_id[6]["result"]["isError"])
-            p6 = json.loads(by_id[6]["result"]["content"][0]["text"])
-            self.assertTrue(p6["details"]["locked_by_other_agent"])
+            # D2: Unattributed tool call on same stdio process uses in-memory claimed agent_id (succeeds)
+            self.assertFalse(by_id[6]["result"]["isError"])
 
             self.assertFalse(by_id[7]["result"]["isError"])
 
             self.assertFalse(by_id[8]["result"]["isError"])
-            p8 = json.loads(by_id[8]["result"]["content"][0]["text"])
+            p8 = _unwrap(8)
             self.assertTrue(p8["lock_acquired"])
             self.assertEqual(p8["session_lock"]["agent_id"], "agent-beta")
 
@@ -1573,7 +1595,7 @@ class TestSolidWorksMcpStdioServer(unittest.TestCase):
             self.assertFalse(by_id[10]["result"]["isError"])
 
             self.assertFalse(by_id[11]["result"]["isError"])
-            p11 = json.loads(by_id[11]["result"]["content"][0]["text"])
+            p11 = _unwrap(11)
             self.assertTrue(p11["lock_released"])
             self.assertFalse(p11["session_lock"]["is_locked"])
 
@@ -1635,6 +1657,8 @@ class TestSolidWorksMcpStdioServer(unittest.TestCase):
                     })
                     self.assertFalse(b2["result"]["isError"])
                     b2_payload = json.loads(b2["result"]["content"][0]["text"])
+                    if b2_payload.get("spilled") and b2_payload.get("saved_full_output_path"):
+                        b2_payload = json.loads(Path(b2_payload["saved_full_output_path"]).read_text(encoding="utf-8"))
                     self.assertTrue(b2_payload["lock_acquired"])
                     self.assertEqual(b2_payload["session_lock"]["agent_id"], "proc-b-agent")
 
@@ -1654,6 +1678,94 @@ class TestSolidWorksMcpStdioServer(unittest.TestCase):
             finally:
                 proc_a.terminate()
                 proc_a.wait(timeout=5)
+
+    def test_output_spill_guard_scratch_envelope(self) -> None:
+        if not MCP_EXE.exists():
+            raise unittest.SkipTest(f"MCP executable not built yet: {MCP_EXE}")
+
+        reqs = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {"name": "sw_get_shop_profile", "arguments": {}},
+            },
+        ]
+        resps = self._run_rpc_sequence(reqs)
+        by_id = {r["id"]: r for r in resps if "id" in r}
+        self.assertFalse(by_id[2]["result"]["isError"])
+        envelope = json.loads(by_id[2]["result"]["content"][0]["text"])
+        self.assertTrue(envelope.get("spilled"), f"Expected >2KB spill envelope, got: {envelope}")
+        self.assertGreater(envelope.get("full_bytes", 0), 2048)
+        spill_path = Path(envelope["saved_full_output_path"])
+        self.assertEqual(spill_path.parent.name, "sw-mcp-scratch")
+        self.assertTrue(spill_path.is_file(), f"Spill file missing: {spill_path}")
+        full_payload = json.loads(spill_path.read_text(encoding="utf-8"))
+        self.assertIn("manufacturing_preference_hierarchy", full_payload)
+
+    def test_fluent_swhelper_compile_only_and_level3_typo_hint(self) -> None:
+        if not MCP_EXE.exists():
+            raise unittest.SkipTest(f"MCP executable not built yet: {MCP_EXE}")
+
+        fluent_code = """
+SwHelper.Select(swModel, "Front Plane", "PLANE");
+SwHelper.SelectRayMm(swModel, 0, 0, 10, 0, 0, -1, 1);
+SwHelper.ClearSelection(swModel);
+SwHelper.SketchOn(swModel, "Front Plane", sk => {
+    sk.LineMm(0, 0, 10, 0);
+    sk.RectCenterMm(0, 0, 20, 10);
+    sk.CircleMm(0, 0, 5);
+    sk.Dim(null, null, "linear", 10.0);
+});
+SwHelper.MakeOffsetPlaneMm(swModel, "Front Plane", 12.5);
+SwHelper.ExtrudeBossMm(swModel, "Sketch1", 10.0);
+SwHelper.ExtrudeCutMm(swModel, "Sketch1", 5.0);
+SwHelper.FilletMm(swModel, new[] { "Edge1" }, 1.5);
+SwHelper.ChamferMm(swModel, new[] { "Edge1" }, 0.5);
+SwHelper.SetParamMm(swModel, "D1@Sketch1", 25.0);
+SwHelper.Rebuild(swModel);
+return "ok";
+"""
+        typo_code = """
+SwHelper.CreateCenterRect(swModel.SketchManager, 0, 0, 10, 10);
+return null;
+"""
+        reqs = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "sw_execute_csharp",
+                    "arguments": {"allow_disconnected": True, "compile_only": True, "code_body": fluent_code},
+                },
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "sw_execute_csharp",
+                    "arguments": {"allow_disconnected": True, "compile_only": True, "code_body": typo_code},
+                },
+            },
+        ]
+        resps = self._run_rpc_sequence(reqs)
+        by_id = {r["id"]: r for r in resps if "id" in r}
+        self.assertFalse(by_id[2]["result"]["isError"], by_id[2]["result"]["content"][0]["text"])
+        ok_payload = json.loads(by_id[2]["result"]["content"][0]["text"])
+        self.assertTrue(ok_payload.get("compiled"))
+        self.assertFalse(ok_payload.get("executed"))
+
+        self.assertTrue(by_id[3]["result"]["isError"])
+        err_text = by_id[3]["result"]["content"][0]["text"]
+        self.assertIn("CS0117", err_text)
+        self.assertIn("Did you mean:", err_text)
+        self.assertIn("CreateCenterRectangle", err_text)
 
 
 if __name__ == "__main__":

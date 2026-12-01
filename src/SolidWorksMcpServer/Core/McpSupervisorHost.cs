@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.IO.Pipes;
 using System.Reflection;
 using System.Text;
 using System.Threading;
@@ -20,12 +21,19 @@ namespace SolidWorksMcpServer.Core
     /// </summary>
     public static class McpSupervisorHost
     {
+        private const string ShutdownCommand = "@@SHUTDOWN@@";
+        private const string ShutdownAck = "@@SHUTDOWN_ACK@@";
+        private static long _daemonSeq;
+
         private sealed class WorkerSession : IDisposable
         {
             public Process Process;
-            public StreamWriter StdinWriter;
-            public StreamReader StdoutReader;
+            public NamedPipeClientStream PipeClient;
+            public StreamWriter PipeWriter;
+            public StreamReader PipeReader;
             public Thread StderrThread;
+            public string Fingerprint;
+            public string PipeName;
             private readonly object _stderrLock = new object();
             private readonly List<string> _stderrRing = new List<string>();
             private bool _disposed;
@@ -49,12 +57,29 @@ namespace SolidWorksMcpServer.Core
                 }
             }
 
+            public void GracefulDrainAndDispose()
+            {
+                if (_disposed) return;
+                try
+                {
+                    if (PipeWriter != null && Process != null && !Process.HasExited)
+                    {
+                        PipeWriter.WriteLine(ShutdownCommand);
+                        PipeWriter.Flush();
+                        Process.WaitForExit(800);
+                    }
+                }
+                catch { }
+                Dispose();
+            }
+
             public void Dispose()
             {
                 if (_disposed) return;
                 _disposed = true;
-                try { StdinWriter?.Close(); } catch { }
-                try { StdoutReader?.Close(); } catch { }
+                try { PipeWriter?.Close(); } catch { }
+                try { PipeReader?.Close(); } catch { }
+                try { PipeClient?.Close(); } catch { }
                 if (Process != null)
                 {
                     try
@@ -70,6 +95,48 @@ namespace SolidWorksMcpServer.Core
                     }
                     catch { }
                     try { Process.Dispose(); } catch { }
+                }
+            }
+        }
+
+        public static void RunWorkerDaemon(McpStdioHost host, string pipeName)
+        {
+            if (host == null) throw new ArgumentNullException("host");
+            if (string.IsNullOrWhiteSpace(pipeName))
+                throw new ArgumentException("Pipe name is required for --worker-daemon.", "pipeName");
+
+            RoslynDiskCache.PrewarmReferencesAsync();
+
+            UTF8Encoding utf8NoBom = new UTF8Encoding(false);
+            using (NamedPipeServerStream pipeServer = new NamedPipeServerStream(
+                pipeName,
+                PipeDirection.InOut,
+                1,
+                PipeTransmissionMode.Byte,
+                PipeOptions.None))
+            {
+                pipeServer.WaitForConnection();
+                using (StreamReader reader = new StreamReader(pipeServer, utf8NoBom))
+                using (StreamWriter writer = new StreamWriter(pipeServer, utf8NoBom) { AutoFlush = true })
+                {
+                    string line;
+                    while ((line = reader.ReadLine()) != null)
+                    {
+                        if (string.IsNullOrWhiteSpace(line))
+                            continue;
+                        if (string.Equals(line, ShutdownCommand, StringComparison.Ordinal))
+                        {
+                            writer.WriteLine(ShutdownAck);
+                            writer.Flush();
+                            break;
+                        }
+
+                        string response = host.ProcessRawLine(line);
+                        if (!string.IsNullOrEmpty(response))
+                            writer.WriteLine(response);
+                        else
+                            writer.WriteLine(string.Empty);
+                    }
                 }
             }
         }
@@ -194,35 +261,38 @@ namespace SolidWorksMcpServer.Core
                 }
             }
 
-            // Up to 1 automatic retry ONLY if a pre-warmed worker had already died before accepting this call
+            // Hot-swap daemon if bin/ fingerprint changed (<1 ms check), or spawn if dead.
+            string currentFp = ComputeBinFingerprint(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location));
             if (worker == null || IsWorkerDead(worker))
             {
                 worker?.Dispose();
-                worker = SpawnWorker();
+                worker = SpawnWorker(currentFp);
+            }
+            else if (!string.Equals(worker.Fingerprint, currentFp, StringComparison.Ordinal))
+            {
+                McpStdioHost.Log("Supervisor detected bin/ update (" + worker.Fingerprint + " -> " + currentFp + "); draining old shadow daemon and spawning fresh daemon.");
+                worker.GracefulDrainAndDispose();
+                worker = SpawnWorker(currentFp);
             }
 
             try
             {
-                worker.StdinWriter.WriteLine(rawJson);
-                worker.StdinWriter.Flush();
+                worker.PipeWriter.WriteLine(rawJson);
+                worker.PipeWriter.Flush();
             }
             catch (Exception writeEx)
             {
-                McpStdioHost.Log("Supervisor failed writing to dead worker before '" + toolName + "': " + writeEx.Message + "; respawning.");
+                McpStdioHost.Log("Supervisor failed writing to dead daemon before '" + toolName + "': " + writeEx.Message + "; respawning.");
                 worker.Dispose();
-                worker = SpawnWorker();
-                worker.StdinWriter.WriteLine(rawJson);
-                worker.StdinWriter.Flush();
+                worker = SpawnWorker(currentFp);
+                worker.PipeWriter.WriteLine(rawJson);
+                worker.PipeWriter.Flush();
             }
 
-            string outLine;
-            while ((outLine = worker.StdoutReader.ReadLine()) != null)
+            string outLine = worker.PipeReader.ReadLine();
+            if (outLine != null)
             {
-                if (outLine.StartsWith(McpStdioHost.WorkerFramePrefix, StringComparison.Ordinal))
-                {
-                    return outLine.Substring(McpStdioHost.WorkerFramePrefix.Length);
-                }
-                McpStdioHost.Log("[worker-stdout] " + outLine);
+                return outLine;
             }
 
             // Worker stdout reached EOF cleanly or via crash without writing our framed response!
@@ -278,34 +348,134 @@ namespace SolidWorksMcpServer.Core
             catch { return true; }
         }
 
-        private static WorkerSession SpawnWorker()
+        private static string ComputeBinFingerprint(string binDir)
         {
-            string exePath = Assembly.GetExecutingAssembly().Location;
+            if (string.IsNullOrEmpty(binDir) || !Directory.Exists(binDir))
+                return "unknown";
+
+            long maxTicks = 0;
+            long totalBytes = 0;
+            int count = 0;
+            DirectoryInfo di = new DirectoryInfo(binDir);
+            foreach (FileInfo fi in di.GetFiles())
+            {
+                string ext = fi.Extension;
+                if (!string.Equals(ext, ".dll", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(ext, ".exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                count++;
+                totalBytes += fi.Length;
+                long ticks = fi.LastWriteTimeUtc.Ticks;
+                if (ticks > maxTicks)
+                    maxTicks = ticks;
+            }
+            return maxTicks.ToString("x", CultureInfo.InvariantCulture) + "_" +
+                   count.ToString(CultureInfo.InvariantCulture) + "_" +
+                   totalBytes.ToString("x", CultureInfo.InvariantCulture);
+        }
+
+        private static string PrepareShadowDirectory(string binDir, string fingerprint)
+        {
+            string shadowRoot = Path.Combine(Path.GetTempPath(), "sw-mcp-shadow");
+            string shadowDir = Path.Combine(shadowRoot, fingerprint);
+            string shadowExe = Path.Combine(shadowDir, Path.GetFileName(Assembly.GetExecutingAssembly().Location));
+
+            if (!File.Exists(shadowExe))
+            {
+                Directory.CreateDirectory(shadowDir);
+                foreach (FileInfo fi in new DirectoryInfo(binDir).GetFiles())
+                {
+                    string ext = fi.Extension;
+                    if (string.Equals(ext, ".exe", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(ext, ".dll", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(ext, ".pdb", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(ext, ".config", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string dest = Path.Combine(shadowDir, fi.Name);
+                        File.Copy(fi.FullName, dest, true);
+                    }
+                }
+            }
+
+            PruneStaleShadowDirectoriesBestEffort(shadowRoot, shadowDir);
+            return shadowExe;
+        }
+
+        private static void PruneStaleShadowDirectoriesBestEffort(string shadowRoot, string activeShadowDir)
+        {
+            try
+            {
+                if (!Directory.Exists(shadowRoot))
+                    return;
+                DateTime cutoff = DateTime.UtcNow.AddHours(-24);
+                foreach (string dir in Directory.GetDirectories(shadowRoot))
+                {
+                    if (string.Equals(dir, activeShadowDir, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    try
+                    {
+                        if (Directory.GetLastWriteTimeUtc(dir) < cutoff)
+                            Directory.Delete(dir, true);
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+        }
+
+        private static WorkerSession SpawnWorker(string fingerprint)
+        {
+            string originalExe = Assembly.GetExecutingAssembly().Location;
+            string binDir = Path.GetDirectoryName(originalExe);
+            string shadowExe = PrepareShadowDirectory(binDir, fingerprint);
+
+            int supPid = Process.GetCurrentProcess().Id;
+            long seq = Interlocked.Increment(ref _daemonSeq);
+            string pipeName = "sw-mcp-worker-" + supPid.ToString(CultureInfo.InvariantCulture) + "-" + seq.ToString(CultureInfo.InvariantCulture);
             UTF8Encoding utf8NoBom = new UTF8Encoding(false);
 
             ProcessStartInfo psi = new ProcessStartInfo
             {
-                FileName = exePath,
-                Arguments = "--worker",
+                FileName = shadowExe,
+                Arguments = "--worker-daemon --pipe \"" + pipeName + "\"",
+                WorkingDirectory = Path.GetDirectoryName(shadowExe),
                 UseShellExecute = false,
                 CreateNoWindow = true,
-                RedirectStandardInput = true,
-                RedirectStandardOutput = true,
+                RedirectStandardInput = false,
+                RedirectStandardOutput = false,
                 RedirectStandardError = true,
-                StandardOutputEncoding = utf8NoBom,
                 StandardErrorEncoding = utf8NoBom
             };
-            psi.EnvironmentVariables["SOLIDWORKS_MCP_SUPERVISOR_PID"] = Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture);
+            psi.EnvironmentVariables["SOLIDWORKS_MCP_SUPERVISOR_PID"] = supPid.ToString(CultureInfo.InvariantCulture);
+            psi.EnvironmentVariables["SOLIDWORKS_MCP_ORIGINAL_BIN_DIR"] = binDir;
 
             Process proc = new Process { StartInfo = psi };
             if (!proc.Start())
-                throw new InvalidOperationException("Failed to start SolidWorksMcpServer --worker subprocess.");
+                throw new InvalidOperationException("Failed to start SolidWorksMcpServer --worker-daemon subprocess.");
+
+            NamedPipeClientStream pipeClient = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut);
+            try
+            {
+                pipeClient.Connect(10000);
+            }
+            catch
+            {
+                try { pipeClient.Dispose(); } catch { }
+                try { if (!proc.HasExited) proc.Kill(); } catch { }
+                proc.Dispose();
+                throw;
+            }
 
             WorkerSession session = new WorkerSession
             {
                 Process = proc,
-                StdinWriter = new StreamWriter(proc.StandardInput.BaseStream, utf8NoBom) { AutoFlush = true },
-                StdoutReader = proc.StandardOutput
+                PipeClient = pipeClient,
+                PipeWriter = new StreamWriter(pipeClient, utf8NoBom) { AutoFlush = true },
+                PipeReader = new StreamReader(pipeClient, utf8NoBom),
+                Fingerprint = fingerprint,
+                PipeName = pipeName
             };
 
             Thread errThread = new Thread(() =>
@@ -325,7 +495,7 @@ namespace SolidWorksMcpServer.Core
             errThread.Start();
             session.StderrThread = errThread;
 
-            McpStdioHost.Log("Supervisor spawned worker PID=" + proc.Id);
+            McpStdioHost.Log("Supervisor spawned shadow --worker-daemon PID=" + proc.Id + " pipe=" + pipeName + " fp=" + fingerprint);
             return session;
         }
 

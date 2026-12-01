@@ -50,7 +50,9 @@ if (Test-Path $outDir) {
         (Join-Path $outDir "SolidWorks3DPrintDFMAddin.dll"),
         (Join-Path $outDir "SolidWorks3DPrintDFMAddin.pdb"),
         (Join-Path $outDir "SolidWorksJoineryAddin.dll"),
-        (Join-Path $outDir "SolidWorksJoineryAddin.pdb")
+        (Join-Path $outDir "SolidWorksJoineryAddin.pdb"),
+        (Join-Path $outDir "SwMcpTrampolineAddin.dll"),
+        (Join-Path $outDir "SwMcpTrampolineAddin.pdb")
     )
     foreach ($locked in $lockedCandidates) {
         if (Test-Path $locked) {

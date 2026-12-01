@@ -18,15 +18,15 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_audit_dfm",
-                Description = "Audit active SOLIDWORKS geometry against shop_profile.json & sendcutsend_catalog.json for 3D printing (Prusa MK3.5S+ MMGS: envelope + unsupported >45deg overhangs + bed chamfer vs fillet + <1.2mm thin-web raycast), CNC carving (Onefinity 8-bit library), SendCutSend sheet metal, or woodworking (IPS).",
+                Description = "Audit geometry against shop_profile.json & sendcutsend_catalog.json for 3D printing, CNC carving, SendCutSend sheet metal, or woodworking.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "process", JsonHelper.Prop("string", "Manufacturing process to audit.", "3d_printing", new[] { "3d_printing", "cnc_carving", "sheet_metal_sendcutsend", "woodworking" }) },
-                    { "material", JsonHelper.Prop("string", "Optional material name/key for tighter checks.") },
-                    { "thickness_in", JsonHelper.Prop("number", "Optional sheet thickness in inches for SendCutSend checks.") },
-                    { "build_direction", JsonHelper.ArrayProp("number", "Print bed upward normal vector for 3d_printing overhang & chamfer audit (default [0, 0, 1]).") },
-                    { "min_web_thickness_mm", JsonHelper.Prop("number", "Minimum web/wall thickness threshold in mm for 3d_printing B-Rep raycast check (default 1.2).", 1.2) },
-                    { "target_doc", JsonHelper.Prop("string", "Optional document title/path.") }
+                    { "process", JsonHelper.Prop("string", "Manufacturing process.", "3d_printing", new[] { "3d_printing", "cnc_carving", "sheet_metal_sendcutsend", "woodworking" }) },
+                    { "material", JsonHelper.Prop("string", "Material key.") },
+                    { "thickness_in", JsonHelper.Prop("number", "Sheet thickness (in).") },
+                    { "build_direction", JsonHelper.ArrayProp("number", "Print bed normal [x,y,z].") },
+                    { "min_web_thickness_mm", JsonHelper.Prop("number", "Min web thickness (mm).", 1.2) },
+                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") }
                 }, "process"),
                 Handler = args => HandleAuditDfm(swMgr, catalog, args)
             });
@@ -34,14 +34,14 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_generate_cutlist_and_templates",
-                Description = "Generate a kerf-aware woodworking/sheet cutlist, compute router guide-bushing template offsets, and plan clamp-staged glue-ups (<=4 parallel, <=6 pipe clamps).",
+                Description = "Generate kerf-aware cutlist, router guide-bushing offsets, and clamp-staged glue-up plan.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "kerf_in", JsonHelper.Prop("number", "Table saw blade kerf in inches (0.125 full or 0.094 thin).", 0.125) },
-                    { "router_bushing_od_in", JsonHelper.Prop("number", "Optional router guide bushing OD in inches.", 0.375) },
-                    { "router_bit_dia_in", JsonHelper.Prop("number", "Optional router bit diameter in inches.", 0.250) },
-                    { "output_dir", JsonHelper.Prop("string", "Optional output directory to write cutlist_and_plan.md.") },
-                    { "target_doc", JsonHelper.Prop("string", "Optional document title/path.") }
+                    { "kerf_in", JsonHelper.Prop("number", "Blade kerf (in).", 0.125) },
+                    { "router_bushing_od_in", JsonHelper.Prop("number", "Bushing OD (in).", 0.375) },
+                    { "router_bit_dia_in", JsonHelper.Prop("number", "Bit diameter (in).", 0.250) },
+                    { "output_dir", JsonHelper.Prop("string", "Output directory for cutlist_and_plan.md.") },
+                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") }
                 }),
                 Handler = args => HandleCutlistAndTemplates(swMgr, args)
             });

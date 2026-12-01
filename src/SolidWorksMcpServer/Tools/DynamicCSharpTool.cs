@@ -23,6 +23,9 @@ namespace SolidWorksMcpServer.Tools
         {
             public Assembly CompiledAssembly;
             public string CompilerKind;
+            public byte[] PeBytes;
+            public byte[] PdbBytes;
+            public string CacheKey;
         }
 
         private static readonly ConcurrentDictionary<string, CachedCompilation> CompiledScriptCache =
@@ -30,21 +33,25 @@ namespace SolidWorksMcpServer.Tools
 
         public static void Register(McpStdioHost host, SwConnectionManager swMgr)
         {
+            Dictionary<string, object> props = new Dictionary<string, object>
+            {
+                { "code_body", JsonHelper.Prop("string", "C# method body returning object. Globals: swApp, swModel, swPart, swAssy, swDraw, log. SwHelper domains: DocUi, Select, Sketch, Feature, Assembly (inspect via sw_inspect_helpers).") },
+                { "undo_name", JsonHelper.Prop("string", "Undo label.", "MCP Dynamic C#") },
+                { "rollback_on_error", JsonHelper.Prop("boolean", "Undo edits on exception.", true) },
+                { "use_undo_transaction", JsonHelper.Prop("boolean", "Wrap in Undo transaction.", true) },
+                { "suppress_ui", JsonHelper.Prop("boolean", "Suppress viewport/tree updates and run EditRebuild3() once in finally.", true) },
+                { "additional_usings", JsonHelper.ArrayProp("string", "Extra C# namespaces.") },
+                { "compile_only", JsonHelper.Prop("boolean", "Compile-check only without SOLIDWORKS.", false) },
+                { "allow_disconnected", JsonHelper.Prop("boolean", "Run even when SOLIDWORKS is closed.", false) },
+                { "target_doc", JsonHelper.Prop("string", "Target document title/path.") }
+            };
+            PostEditPipeline.AddSchemaProperties(props, defaultReturnSummary: false);
+
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_execute_csharp",
-                Description = "Compile (Roslyn C# latest, SHA-256 cached in-session) and run arbitrary early-bound C# code against live SOLIDWORKS COM interfaces (swApp, swModel, swPart, swAssy, swDraw, log) plus built-in SwHelper utilities inside a modal-safe Undo transaction.",
-                InputSchema = JsonHelper.Schema(new Dictionary<string, object>
-                {
-                    { "code_body", JsonHelper.Prop("string", "C# statements inside a method returning object (supports C# 9+ syntax: out var/bool, tuples, local functions, target-typed new()). Available locals: ISldWorks swApp, IModelDoc2 swModel, IPartDoc swPart, IAssemblyDoc swAssy, IDrawingDoc swDraw, Action<string> log (prefer log(...) over local StringBuilder so traces survive exceptions); and SwHelper.* helpers (Activate, SuppressUiUpdates, CreateSlot2D, CreateCornerRectangleSafe, CreateCenterRectangleSafe, DeleteSelectionSafe, BatchDeleteFeatures, ProjectModelToSketch2D, ProjectModelMmToSketch2D, TopComponents, MakeTransform, MateEntities, SaveSilent, BatchDeleteComponents, BatchDeleteMates, BatchDeleteMatesForComponents, GetVisibleSketchNames, HideSketches, MinimizeCefUiNoise, MakeOffsetPlane, FindPlanarFace, FindCylindricalFace, MoveComponentsToFolder, MateByPrincipalPlanes).") },
-                    { "undo_name", JsonHelper.Prop("string", "Undo transaction label.", "MCP Dynamic C#") },
-                    { "rollback_on_error", JsonHelper.Prop("boolean", "Automatically undo model edits if an exception occurs.", true) },
-                    { "use_undo_transaction", JsonHelper.Prop("boolean", "Wrap execution in StartRecordingUndoObject on target_doc/ActiveDoc (auto-disabled when creating, opening, or switching documents).", true) },
-                    { "additional_usings", JsonHelper.ArrayProp("string", "Optional extra C# namespaces.") },
-                    { "compile_only", JsonHelper.Prop("boolean", "Compile-check the C# snippet without invoking SOLIDWORKS (useful for offline tests).", false) },
-                    { "allow_disconnected", JsonHelper.Prop("boolean", "Run snippet even when SOLIDWORKS is not running (swApp/swModel will be null; useful for pure computation or tests).", false) },
-                    { "target_doc", JsonHelper.Prop("string", "Optional document title/path.") }
-                }, "code_body"),
+                Description = "Compile (Roslyn C#, cached) and run C# against live SOLIDWORKS COM (swApp, swModel, swPart, swAssy, swDraw, log) + SwHelper.* with auto UI suppression, Undo, and final EditRebuild3(). Call sw_inspect_helpers for SwHelper signatures.",
+                InputSchema = JsonHelper.Schema(props, "code_body"),
                 Handler = args => HandleExecuteCSharp(swMgr, args)
             });
         }
@@ -127,136 +134,70 @@ namespace SolidWorksMcpServer.Tools
             out string compilerKind,
             out List<string> errors,
             out bool hasCs0161,
-            out bool cacheHit)
+            out bool cacheHit,
+            out string cacheKey,
+            out byte[] peBytes,
+            out byte[] pdbBytes)
         {
             errors = new List<string>();
             hasCs0161 = false;
             cacheHit = false;
+            peBytes = null;
+            pdbBytes = null;
 
-            string key = ComputeSha256Hex(source);
-            if (CompiledScriptCache.TryGetValue(key, out CachedCompilation cached) && cached.CompiledAssembly != null)
+            cacheKey = RoslynDiskCache.ComputeCacheKey(source);
+            if (CompiledScriptCache.TryGetValue(cacheKey, out CachedCompilation cached) && cached.CompiledAssembly != null)
             {
                 compilerKind = cached.CompilerKind;
+                peBytes = cached.PeBytes;
+                pdbBytes = cached.PdbBytes;
                 cacheHit = true;
                 return cached.CompiledAssembly;
             }
 
-            List<string> refs = new List<string>();
-            string fxDir = RuntimeEnvironment.GetRuntimeDirectory();
-            foreach (string fxAsm in new[]
+            if (RoslynDiskCache.TryLoad(cacheKey, out byte[] diskPe, out byte[] diskPdb, out Assembly diskAsm) && diskAsm != null)
             {
-                "mscorlib.dll",
-                "System.dll",
-                "System.Core.dll",
-                "System.Drawing.dll",
-                "System.Xml.dll",
-                "System.Xml.Linq.dll",
-                "Microsoft.CSharp.dll",
-                "System.ValueTuple.dll",
-                "netstandard.dll"
-            })
-            {
-                string p = Path.Combine(fxDir, fxAsm);
-                if (File.Exists(p)) refs.Add(p);
+                compilerKind = "roslyn_disk_cache";
+                peBytes = diskPe;
+                pdbBytes = diskPdb;
+                cacheHit = true;
+                CompiledScriptCache[cacheKey] = new CachedCompilation
+                {
+                    CompiledAssembly = diskAsm,
+                    CompilerKind = compilerKind,
+                    PeBytes = diskPe,
+                    PdbBytes = diskPdb,
+                    CacheKey = cacheKey
+                };
+                return diskAsm;
             }
 
-            foreach (string path in new[]
-            {
-                typeof(ISldWorks).Assembly.Location,
-                typeof(swDocumentTypes_e).Assembly.Location,
-                typeof(SolidWorks.Interop.swpublished.ISwAddin).Assembly.Location,
-                typeof(DynamicCSharpTool).Assembly.Location,
-                typeof(SolidWorks3DPrintDFMAddin.SwAddin).Assembly.Location,
-                typeof(SolidWorksJoineryAddin.SwAddin).Assembly.Location
-            })
-            {
-                if (!string.IsNullOrWhiteSpace(path) && File.Exists(path) && !refs.Contains(path))
-                    refs.Add(path);
-            }
-
-            string cscPath = FindRoslynCscPath();
+            List<string> refs = RoslynDiskCache.GetDefaultReferencePaths();
+            string cscPath = RoslynDiskCache.FindRoslynCscPath();
             if (!string.IsNullOrEmpty(cscPath))
             {
-                compilerKind = "roslyn_latest";
-                string workDir = Path.Combine(Path.GetTempPath(), "sw_mcp_cs_" + Guid.NewGuid().ToString("N"));
-                Directory.CreateDirectory(workDir);
-                string csPath = Path.Combine(workDir, "DynamicSwScript.cs");
-                string rspPath = Path.Combine(workDir, "compile.rsp");
-                string dllPath = Path.Combine(workDir, "DynamicSwScript_" + Guid.NewGuid().ToString("N") + ".dll");
-                string pdbPath = Path.ChangeExtension(dllPath, ".pdb");
-                try
+                compilerKind = "roslyn_shared";
+                if (RoslynDiskCache.TryCompileWithSharedRoslyn(source, refs, out peBytes, out pdbBytes, out errors, out hasCs0161) &&
+                    peBytes != null && peBytes.Length > 0)
                 {
-                    File.WriteAllText(csPath, source, new UTF8Encoding(false));
-                    StringBuilder rsp = new StringBuilder();
-                    rsp.AppendLine("/nologo");
-                    rsp.AppendLine("/utf8output");
-                    rsp.AppendLine("/target:library");
-                    rsp.AppendLine("/langversion:latest");
-                    rsp.AppendLine("/platform:x64");
-                    rsp.AppendLine("/nostdlib+");
-                    rsp.AppendLine("/debug:pdbonly");
-                    foreach (string r in refs)
-                        rsp.AppendLine("\"/r:" + r + "\"");
-                    rsp.AppendLine("\"/pdb:" + pdbPath + "\"");
-                    rsp.AppendLine("\"/out:" + dllPath + "\"");
-                    rsp.AppendLine("\"" + csPath + "\"");
-                    File.WriteAllText(rspPath, rsp.ToString(), new UTF8Encoding(false));
-
-                    ProcessStartInfo psi = new ProcessStartInfo(cscPath, "@\"" + rspPath + "\"")
+                    RoslynDiskCache.Save(cacheKey, peBytes, pdbBytes);
+                    Assembly roslynAsm = (pdbBytes != null && pdbBytes.Length > 0)
+                        ? Assembly.Load(peBytes, pdbBytes)
+                        : Assembly.Load(peBytes);
+                    if (roslynAsm != null)
                     {
-                        CreateNoWindow = true,
-                        UseShellExecute = false,
-                        RedirectStandardOutput = true,
-                        RedirectStandardError = true,
-                        StandardOutputEncoding = Encoding.UTF8,
-                        StandardErrorEncoding = Encoding.UTF8
-                    };
-                    using (Process proc = Process.Start(psi))
-                    {
-                        string stdout = proc.StandardOutput.ReadToEnd();
-                        string stderr = proc.StandardError.ReadToEnd();
-                        if (!proc.WaitForExit(15000))
+                        CompiledScriptCache[cacheKey] = new CachedCompilation
                         {
-                            try { proc.Kill(); } catch { }
-                            errors.Add("Roslyn csc.exe timed out after 15s.");
-                            return null;
-                        }
-
-                        if (proc.ExitCode != 0 || !File.Exists(dllPath))
-                        {
-                            string combined = (stdout + "\n" + stderr).Trim();
-                            foreach (string rawLine in combined.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
-                            {
-                                string line = rawLine.Trim();
-                                if (line.Contains("CS0161")) hasCs0161 = true;
-                                if (line.IndexOf(": error ", StringComparison.OrdinalIgnoreCase) >= 0)
-                                    errors.Add(line);
-                            }
-                            if (errors.Count == 0 && !string.IsNullOrWhiteSpace(combined))
-                                errors.Add(combined);
-                            return null;
-                        }
-
-                        byte[] rawBytes = File.ReadAllBytes(dllPath);
-                        byte[] pdbBytes = File.Exists(pdbPath) ? File.ReadAllBytes(pdbPath) : null;
-                        Assembly roslynAsm = pdbBytes != null
-                            ? Assembly.Load(rawBytes, pdbBytes)
-                            : Assembly.Load(rawBytes);
-                        if (roslynAsm != null)
-                        {
-                            CompiledScriptCache[key] = new CachedCompilation
-                            {
-                                CompiledAssembly = roslynAsm,
-                                CompilerKind = compilerKind
-                            };
-                        }
-                        return roslynAsm;
+                            CompiledAssembly = roslynAsm,
+                            CompilerKind = compilerKind,
+                            PeBytes = peBytes,
+                            PdbBytes = pdbBytes,
+                            CacheKey = cacheKey
+                        };
                     }
+                    return roslynAsm;
                 }
-                finally
-                {
-                    try { Directory.Delete(workDir, true); } catch { }
-                }
+                return null;
             }
 
             // Fallback to CodeDom CSharpCodeProvider
@@ -288,10 +229,11 @@ namespace SolidWorksMcpServer.Tools
             }
             if (cr.CompiledAssembly != null)
             {
-                CompiledScriptCache[key] = new CachedCompilation
+                CompiledScriptCache[cacheKey] = new CachedCompilation
                 {
                     CompiledAssembly = cr.CompiledAssembly,
-                    CompilerKind = compilerKind
+                    CompilerKind = compilerKind,
+                    CacheKey = cacheKey
                 };
             }
             return cr.CompiledAssembly;
@@ -346,11 +288,126 @@ namespace SolidWorksMcpServer.Tools
             return ex;
         }
 
+        private static List<string> BuildSelfHealingDiagnosticHints(List<string> errors, string source)
+        {
+            List<string> hints = new List<string>();
+            if (errors == null || errors.Count == 0) return hints;
+
+            HashSet<string> offendingTokens = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            bool sawTargetDiag = false;
+            string[] srcLines = (source ?? string.Empty).Split(new[] { '\r', '\n' });
+
+            foreach (string err in errors)
+            {
+                if (string.IsNullOrWhiteSpace(err)) continue;
+                bool isTarget =
+                    err.IndexOf("CS0103", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    err.IndexOf("CS0117", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    err.IndexOf("CS1061", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    err.IndexOf("CS1501", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    err.IndexOf("CS1503", StringComparison.OrdinalIgnoreCase) >= 0;
+                if (!isTarget) continue;
+                sawTargetDiag = true;
+
+                Match mName = Regex.Match(err, @"The name '([A-Za-z_]\w*)' does not exist", RegexOptions.IgnoreCase);
+                if (mName.Success) offendingTokens.Add(mName.Groups[1].Value);
+
+                Match mDef = Regex.Match(err, @"does not contain a definition for '([A-Za-z_]\w*)'", RegexOptions.IgnoreCase);
+                if (mDef.Success) offendingTokens.Add(mDef.Groups[1].Value);
+
+                Match mOverload = Regex.Match(err, @"No overload for method '([A-Za-z_]\w*)'", RegexOptions.IgnoreCase);
+                if (mOverload.Success) offendingTokens.Add(mOverload.Groups[1].Value);
+
+                Match mLine = Regex.Match(err, @"\((\d+),\d+\):\s*error\s+CS1503", RegexOptions.IgnoreCase);
+                if (mLine.Success && int.TryParse(mLine.Groups[1].Value, out int lineNum) && lineNum >= 1 && lineNum <= srcLines.Length)
+                {
+                    foreach (Match callMatch in Regex.Matches(srcLines[lineNum - 1], @"\b([A-Za-z_]\w*)\s*\("))
+                        offendingTokens.Add(callMatch.Groups[1].Value);
+                }
+            }
+
+            if (!sawTargetDiag || offendingTokens.Count == 0)
+                return hints;
+
+            var candidates = new List<Tuple<string, MethodInfo, string>>();
+            foreach (MethodInfo mi in typeof(SwHelper).GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly))
+                candidates.Add(Tuple.Create("SwHelper", mi, SwHelperInspectorTool.LookupXmlSummary(mi)));
+            foreach (MethodInfo mi in typeof(SwSketchScope).GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+            {
+                if (!mi.IsSpecialName)
+                    candidates.Add(Tuple.Create("SwSketchScope", mi, SwHelperInspectorTool.LookupXmlSummary(mi)));
+            }
+            foreach (Type t in new[] { typeof(IModelDoc2), typeof(ISketchManager), typeof(IFeatureManager), typeof(IAssemblyDoc), typeof(ISelectionMgr) })
+            {
+                foreach (MethodInfo mi in t.GetMethods(BindingFlags.Public | BindingFlags.Instance))
+                {
+                    if (!mi.IsSpecialName)
+                        candidates.Add(Tuple.Create(t.Name, mi, string.Empty));
+                }
+            }
+
+            var scored = new List<Tuple<int, string>>();
+            HashSet<string> seenSigs = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string token in offendingTokens)
+            {
+                string tokLower = token.ToLowerInvariant();
+                foreach (var c in candidates)
+                {
+                    string mName = c.Item2.Name;
+                    string mLower = mName.ToLowerInvariant();
+                    int dist = LevenshteinDistance(tokLower, mLower);
+                    bool substr = mLower.Contains(tokLower) || tokLower.Contains(mLower);
+                    int maxDist = Math.Max(3, tokLower.Length / 2);
+                    if (!substr && dist > maxDist) continue;
+
+                    int score = substr ? dist : dist + 2;
+                    if (string.Equals(c.Item1, "SwHelper", StringComparison.Ordinal) ||
+                        string.Equals(c.Item1, "SwSketchScope", StringComparison.Ordinal))
+                    {
+                        score = Math.Max(0, score - 2);
+                    }
+                    string sig = SwHelperInspectorTool.FormatSignature(c.Item1, c.Item2);
+                    string line = string.IsNullOrEmpty(c.Item3) ? sig : sig + " // " + c.Item3;
+                    if (seenSigs.Add(sig))
+                        scored.Add(Tuple.Create(score, line));
+                }
+            }
+
+            scored.Sort((a, b) => a.Item1.CompareTo(b.Item1));
+            for (int i = 0; i < scored.Count && i < 5; i++)
+                hints.Add("Did you mean: " + scored[i].Item2);
+
+            return hints;
+        }
+
+        private static int LevenshteinDistance(string a, string b)
+        {
+            if (string.IsNullOrEmpty(a)) return b == null ? 0 : b.Length;
+            if (string.IsNullOrEmpty(b)) return a.Length;
+            int[,] d = new int[a.Length + 1, b.Length + 1];
+            for (int i = 0; i <= a.Length; i++) d[i, 0] = i;
+            for (int j = 0; j <= b.Length; j++) d[0, j] = j;
+            for (int i = 1; i <= a.Length; i++)
+            {
+                for (int j = 1; j <= b.Length; j++)
+                {
+                    int cost = a[i - 1] == b[j - 1] ? 0 : 1;
+                    d[i, j] = Math.Min(
+                        Math.Min(d[i - 1, j] + 1, d[i, j - 1] + 1),
+                        d[i - 1, j - 1] + cost);
+                }
+            }
+            return d[a.Length, b.Length];
+        }
+
         private static McpToolResult HandleExecuteCSharp(SwConnectionManager swMgr, Dictionary<string, object> args)
         {
             string codeBody = JsonHelper.GetString(args, "code_body", string.Empty);
+            if (string.IsNullOrWhiteSpace(codeBody))
+                codeBody = JsonHelper.GetString(args, "code", string.Empty);
             string undoName = JsonHelper.GetString(args, "undo_name", "MCP Dynamic C#");
             bool rollback = JsonHelper.GetBool(args, "rollback_on_error", true);
+            bool suppressUi = JsonHelper.GetBool(args, "suppress_ui", true);
             bool compileOnly = JsonHelper.GetBool(args, "compile_only", false);
             bool allowDisconnected = JsonHelper.GetBool(args, "allow_disconnected", false);
             List<string> extraUsings = JsonHelper.GetStringList(args, "additional_usings");
@@ -427,22 +484,28 @@ namespace SolidWorksMcpServer.Tools
             }
 
             string src = BuildSource(codeBody, extraUsings, false);
-            Assembly compiledAsm = CompileScript(src, out string compilerKind, out List<string> errs, out bool hasCs0161, out bool cacheHit);
+            Assembly compiledAsm = CompileScript(src, out string compilerKind, out List<string> errs, out bool hasCs0161, out bool cacheHit, out string cacheKey, out byte[] peBytes, out byte[] pdbBytes);
             if (compiledAsm == null && hasCs0161)
             {
                 // code_body likely had local functions with return statements or an early return; append trailing return null
                 string srcRetry = BuildSource(codeBody, extraUsings, true);
-                Assembly retryAsm = CompileScript(srcRetry, out compilerKind, out List<string> retryErrs, out _, out bool retryCacheHit);
+                Assembly retryAsm = CompileScript(srcRetry, out compilerKind, out List<string> retryErrs, out _, out bool retryCacheHit, out string retryCacheKey, out byte[] retryPe, out byte[] retryPdb);
                 if (retryAsm != null)
                 {
                     compiledAsm = retryAsm;
                     errs = retryErrs;
                     cacheHit = retryCacheHit;
+                    cacheKey = retryCacheKey;
+                    peBytes = retryPe;
+                    pdbBytes = retryPdb;
                 }
             }
 
             if (compiledAsm == null)
             {
+                List<string> hints = BuildSelfHealingDiagnosticHints(errs, src);
+                if (hints.Count > 0)
+                    errs.AddRange(hints);
                 return McpToolResult.Error("C# compilation failed (" + compilerKind + ").", errs);
             }
 
@@ -506,16 +569,25 @@ namespace SolidWorksMcpServer.Tools
                 logs.Add("Auto-skipped StartRecordingUndoObject because code_body creates/opens/activates/closes documents.");
             }
 
-            bool useUiSuppress = (model is IAssemblyDoc) && !touchesOtherDocs && stripped.IndexOf("InsertSketch", StringComparison.Ordinal) < 0;
+            bool useUiSuppress = suppressUi && model != null && !compileOnly && !allowDisconnected && !touchesOtherDocs;
+            bool suppressTree = (model is IAssemblyDoc) ||
+                                (stripped.IndexOf("InsertSketch", StringComparison.Ordinal) < 0 &&
+                                 stripped.IndexOf("SketchOn", StringComparison.Ordinal) < 0);
+            string initialDocTitle = null;
+            if (useUiSuppress)
+            {
+                try { initialDocTitle = model.GetTitle(); } catch { }
+            }
+
             MethodInfo mi = compiledAsm.GetType("DynamicSwScript").GetMethod("Run");
             Func<object> invoke = () =>
             {
                 return SwConnectionManager.RunWithModalGuard(app, () =>
                 {
                     SwHelper.BindSession(app, model, logFn);
-                    using (useUiSuppress ? SwHelper.SuppressUiUpdates(model) : null)
+                    try
                     {
-                        try
+                        using (useUiSuppress ? SwHelper.SuppressUiUpdates(model, suppressTree) : null)
                         {
                             return mi.Invoke(null, new object[]
                             {
@@ -527,17 +599,86 @@ namespace SolidWorksMcpServer.Tools
                                 logFn
                             });
                         }
-                        catch (TargetInvocationException tie) when (tie.InnerException != null)
+                    }
+                    catch (TargetInvocationException tie) when (tie.InnerException != null)
+                    {
+                        throw PrepareRethrowPreservingStackTrace(tie.InnerException);
+                    }
+                    finally
+                    {
+                        if (useUiSuppress && model != null && app != null)
                         {
-                            throw PrepareRethrowPreservingStackTrace(tie.InnerException);
+                            try
+                            {
+                                string currentTitle = model.GetTitle();
+                                IModelDoc2 activeDoc = app.ActiveDoc as IModelDoc2;
+                                string activeTitle = activeDoc != null ? activeDoc.GetTitle() : null;
+                                if (!string.IsNullOrEmpty(currentTitle) &&
+                                    (activeDoc == null ||
+                                     ReferenceEquals(activeDoc, model) ||
+                                     string.Equals(activeTitle, initialDocTitle, StringComparison.OrdinalIgnoreCase)))
+                                {
+                                    model.EditRebuild3();
+                                }
+                            }
+                            catch { }
                         }
-                        finally
-                        {
-                            SwHelper.ClearSession();
-                        }
+                        SwHelper.ClearSession();
                     }
                 });
             };
+
+            string targetDocArg = JsonHelper.GetString(args, "target_doc", string.Empty);
+            if (app != null && peBytes != null && peBytes.Length > 0 && TrampolineBridge.IsTrampolineAvailable(app))
+            {
+                if (TrampolineBridge.TryExecuteInProcess(
+                    app,
+                    cacheKey,
+                    peBytes,
+                    pdbBytes,
+                    targetDocArg,
+                    undoName,
+                    useUndo,
+                    rollback,
+                    out string trampJson,
+                    out string fallbackReason))
+                {
+                    Dictionary<string, object> trampRes = JsonHelper.DeserializeDict(trampJson);
+                    bool trampOk = JsonHelper.GetBool(trampRes, "ok", false);
+                    List<string> trampLogs = new List<string>(logs);
+                    foreach (string tl in JsonHelper.GetStringList(trampRes, "logs"))
+                        trampLogs.Add(tl);
+
+                    if (trampOk)
+                    {
+                        trampRes.TryGetValue("result", out object tResult);
+                        Dictionary<string, object> tPayload = new Dictionary<string, object>
+                        {
+                            { "compiled", true },
+                            { "executed", true },
+                            { "execution_layer", "trampoline" },
+                            { "compiler", compilerKind },
+                            { "cache_hit", cacheHit },
+                            { "result", tResult },
+                            { "logs", trampLogs }
+                        };
+                        return PostEditPipeline.Apply(swMgr, model, args, tPayload, defaultReturnSummary: false, isError: false);
+                    }
+
+                    return McpToolResult.JsonText(new
+                    {
+                        compiled = true,
+                        executed = false,
+                        execution_layer = "trampoline",
+                        compiler = compilerKind,
+                        cache_hit = cacheHit,
+                        error = JsonHelper.GetString(trampRes, "error", "Trampoline execution failed."),
+                        exception_type = JsonHelper.GetString(trampRes, "exception_type"),
+                        details = JsonHelper.GetString(trampRes, "stack_trace"),
+                        logs = trampLogs
+                    }, isError: true);
+                }
+            }
 
             try
             {
@@ -545,15 +686,16 @@ namespace SolidWorksMcpServer.Tools
                     ? swMgr.ExecuteInUndoTransaction(model, undoName, rollback, invoke)
                     : invoke();
 
-                return McpToolResult.JsonText(new
+                Dictionary<string, object> payload = new Dictionary<string, object>
                 {
-                    compiled = true,
-                    executed = true,
-                    compiler = compilerKind,
-                    cache_hit = cacheHit,
-                    result = result,
-                    logs = logs
-                });
+                    { "compiled", true },
+                    { "executed", true },
+                    { "compiler", compilerKind },
+                    { "cache_hit", cacheHit },
+                    { "result", result },
+                    { "logs", logs }
+                };
+                return PostEditPipeline.Apply(swMgr, model, args, payload, defaultReturnSummary: false, isError: false);
             }
             catch (Exception ex)
             {

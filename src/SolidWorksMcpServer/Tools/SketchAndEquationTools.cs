@@ -17,13 +17,14 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_manage_equations",
-                Description = "Read, add, update, or link external shared equations.txt global variables for material thicknesses and tolerances across parts/assemblies.",
+                Description = "Read, add, update, delete, or link equations.txt global variables.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "action", JsonHelper.Prop("string", "Operation to perform.", "get", new[] { "get", "set", "link_file", "sync" }) },
-                    { "target_doc", JsonHelper.Prop("string", "Optional document title/path.") },
-                    { "equations_txt_path", JsonHelper.Prop("string", "Path to shared external equations.txt.") },
-                    { "variables", JsonHelper.ArrayProp("object", "List of {name: string, expression: string} global variables or equations (e.g. {name: 'Ply_3_4', expression: '0.718in'}).") }
+                    { "action", JsonHelper.Prop("string", "Operation to perform.", "get", new[] { "get", "set", "add", "delete", "link_file", "sync" }) },
+                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") },
+                    { "equations_txt_path", JsonHelper.Prop("string", "Path to shared equations.txt.") },
+                    { "variables", JsonHelper.ArrayProp("object", "List of {name, expression} variables (or {name} for delete).") },
+                    { "return_all", JsonHelper.Prop("boolean", "Return full equations list after mutation.", false) }
                 }, "action"),
                 Handler = args => HandleManageEquations(swMgr, args)
             });
@@ -31,21 +32,21 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_create_2d_sketch",
-                Description = "Create one 2D sketch (or a batch via 'sketches' array) on planes/faces using 3D model-space coordinates, design-intent geometric relations, named/equation driving dimensions, and automatic FullyDefineSketch completion so sketches reach FullyConstrained (3).",
+                Description = "Create a 2D sketch (or batch 'sketches') on a plane/face with model-space coords, relations, dimensions, and auto-fully-define.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "plane_or_face", JsonHelper.Prop("string", "Target plane name or face token.", "Front Plane") },
-                    { "sketch_name", JsonHelper.Prop("string", "Optional name for the created sketch (e.g. 'Base_Sk').") },
-                    { "units", JsonHelper.Prop("string", "Coordinate & dimension value units: mm, in, or m (defaults to active doc units).") },
-                    { "model_space_coords", JsonHelper.Prop("boolean", "If true (default), project 3D coordinates through ModelToSketchTransform; if false, use raw sketch 2D coordinates.", true) },
-                    { "entities", JsonHelper.ArrayProp("object", "Array of sketch objects (optional 'id' for relations/dimensions, plus optional shorthands 'anchor_origin', 'equal_to', 'concentric_to', 'coincident_to', 'dim_name', 'dim_expression', 'width_name', 'width_expression', 'height_name', 'height_expression', 'length_name', 'length_expression'): {id?, type: 'line'|'centerline', p1:[x,y,z], p2:[x,y,z], construction?:bool}, {id?, type:'polyline', points:[[x,y,z],...], closed?:bool}, {id?, type:'circle', center:[x,y,z], radius|diameter}, {id?, type:'rect_center', center:[x,y,z], width, height}, {id?, type:'rect_corner', p1:[x,y,z], p2:[x,y,z]}, {id?, type:'arc_3pt', p1, p2, mid}, {id?, type:'slot', p1, p2, width, length_type?:'center_center'|'full_length'}, {id?, type:'polygon', center, edge_pt|across_flats|radius|diameter, sides, inscribed?:bool, start_angle_deg?:num}, {id?, type:'spline', points:[[x,y,z],...]}.") },
-                    { "relations", JsonHelper.ArrayProp("object", "Design-intent geometric relations referencing entity ids/sub-handles (e.g. 'box1.top', 'hole1.center', 'Origin') or edge:/face: tokens: [{type: 'coincident'|'concentric'|'coradial'|'colinear'|'parallel'|'perpendicular'|'tangent'|'equal'|'symmetric'|'midpoint'|'horizontal'|'vertical'|'fix', entities: [id1, id2], centerline?: id, intent?: string}].") },
-                    { "dimensions", JsonHelper.ArrayProp("object", "Named or equation-derived driving dimensions: [{type?: 'linear'|'horizontal'|'vertical'|'diameter'|'radius'|'angle', entity?: id, from?: id, to?: id, value?: number, expression?: string, name?: string, intent?: string}].") },
-                    { "constraints", JsonHelper.ArrayProp("string", "Optional legacy SOLIDWORKS constraint names (e.g. sgFIXED, sgHORIZ, sgVERT, sgTANGENT) or relation objects.") },
-                    { "auto_fully_define", JsonHelper.Prop("boolean", "Automatically run SOLIDWORKS FullyDefineSketch after applying explicit relations and dimensions so the sketch reaches FullyConstrained (3).", true) },
+                    { "plane_or_face", JsonHelper.Prop("string", "Plane name or face token.", "Front Plane") },
+                    { "sketch_name", JsonHelper.Prop("string", "Sketch name.") },
+                    { "units", JsonHelper.Prop("string", "Units: mm, in, or m.") },
+                    { "model_space_coords", JsonHelper.Prop("boolean", "Project 3D coords via ModelToSketchTransform (true) or use raw 2D (false).", true) },
+                    { "entities", JsonHelper.ArrayProp("object", "Entities ({id?, type: 'line'|'centerline'|'polyline'|'circle'|'rect_center'|'rect_corner'|'arc_3pt'|'slot'|'polygon'|'spline', ...}).") },
+                    { "relations", JsonHelper.ArrayProp("object", "Geometric relations [{type, entities, centerline?}].") },
+                    { "dimensions", JsonHelper.ArrayProp("object", "Driving dimensions [{type?, entity?, from?, to?, value?, expression?, name?}].") },
+                    { "constraints", JsonHelper.ArrayProp("string", "Legacy constraint names or relation objects.") },
+                    { "auto_fully_define", JsonHelper.Prop("boolean", "Auto-run FullyDefineSketch.", true) },
                     { "close_sketch", JsonHelper.Prop("boolean", "Exit sketch after creation.", true) },
-                    { "sketches", JsonHelper.ArrayProp("object", "Batch mode: array of sketch specs [{plane_or_face, sketch_name, entities, relations, dimensions, auto_fully_define, units, model_space_coords, close_sketch}] created inside one Undo transaction.") },
-                    { "target_doc", JsonHelper.Prop("string", "Optional document title/path.") }
+                    { "sketches", JsonHelper.ArrayProp("object", "Batch sketch specs in one Undo transaction.") },
+                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") }
                 }),
                 Handler = args => HandleCreate2DSketch(swMgr, args)
             });
@@ -53,14 +54,14 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_create_3d_guide_sketch",
-                Description = "Create a 3D sketch (or batch via 'sketches' array) containing lines or smooth splines for airflow sweeps and multi-section loft guide curves.",
+                Description = "Create a 3D sketch (or batch 'sketches') of lines/splines for sweeps and lofts.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "sketch_name", JsonHelper.Prop("string", "Optional name for the 3D sketch.") },
-                    { "units", JsonHelper.Prop("string", "Coordinate units: mm, in, or m.") },
-                    { "curves", JsonHelper.ArrayProp("object", "Array of 3D curve objects: {type: 'spline'|'line', points: [[x,y,z], ...]}.") },
-                    { "sketches", JsonHelper.ArrayProp("object", "Batch mode: array of [{sketch_name, units, curves}] created inside one Undo transaction.") },
-                    { "target_doc", JsonHelper.Prop("string", "Optional document title/path.") }
+                    { "sketch_name", JsonHelper.Prop("string", "3D sketch name.") },
+                    { "units", JsonHelper.Prop("string", "Units: mm, in, or m.") },
+                    { "curves", JsonHelper.ArrayProp("object", "3D curves: {type: 'spline'|'line', points: [[x,y,z], ...]}.") },
+                    { "sketches", JsonHelper.ArrayProp("object", "Batch 3D sketch specs in one Undo transaction.") },
+                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") }
                 }),
                 Handler = args => HandleCreate3DGuideSketch(swMgr, args)
             });
@@ -68,19 +69,19 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_create_reference_geometry",
-                Description = "Create a reference plane (offset, angle, midplane, coincident), axis, or coordinate system (or a batch via 'items' array).",
+                Description = "Create a reference plane, axis, or coordinate system (or batch 'items').",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
                     { "kind", JsonHelper.Prop("string", "Reference type.", "plane", new[] { "plane", "axis", "coord_sys" }) },
                     { "references", JsonHelper.ArrayProp("string", "Reference names or face/edge tokens.") },
-                    { "offset", JsonHelper.Prop("number", "Offset distance for planes.", 0.0) },
-                    { "angle_deg", JsonHelper.Prop("number", "Angle in degrees for angled planes.", 0.0) },
+                    { "offset", JsonHelper.Prop("number", "Plane offset distance.", 0.0) },
+                    { "angle_deg", JsonHelper.Prop("number", "Plane angle (deg).", 0.0) },
                     { "flip", JsonHelper.Prop("boolean", "Flip offset/angle direction.", false) },
-                    { "name", JsonHelper.Prop("string", "Optional name for the created reference feature.") },
-                    { "units", JsonHelper.Prop("string", "Units for offset: mm, in, or m.") },
+                    { "name", JsonHelper.Prop("string", "Reference feature name.") },
+                    { "units", JsonHelper.Prop("string", "Offset units: mm, in, or m.") },
                     { "origin_xyz", JsonHelper.ArrayProp("number", "Origin [x,y,z] for coord_sys.") },
-                    { "items", JsonHelper.ArrayProp("object", "Batch mode: array of [{kind, references, offset, angle_deg, flip, name, units, origin_xyz}] created inside one Undo transaction.") },
-                    { "target_doc", JsonHelper.Prop("string", "Optional document title/path.") }
+                    { "items", JsonHelper.ArrayProp("object", "Batch ref geometry specs.") },
+                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") }
                 }),
                 Handler = args => HandleCreateRefGeometry(swMgr, args)
             });
@@ -97,12 +98,16 @@ namespace SolidWorksMcpServer.Tools
             string action = JsonHelper.GetString(args, "action", "get").ToLowerInvariant();
             string eqPath = JsonHelper.GetString(args, "equations_txt_path");
             List<object> vars = JsonHelper.GetList(args, "variables");
+            bool returnAll = JsonHelper.GetBool(args, "return_all", false);
 
             IEquationMgr eqMgr = doc.GetEquationMgr();
             if (eqMgr == null)
                 throw new InvalidOperationException("Could not obtain IEquationMgr from active document.");
 
-            if (action == "set" || action == "link_file")
+            List<string> modifiedVars = new List<string>();
+            int updatedCount = 0;
+
+            if (action == "set" || action == "add" || action == "link_file")
             {
                 if (!string.IsNullOrWhiteSpace(eqPath))
                 {
@@ -123,7 +128,11 @@ namespace SolidWorksMcpServer.Tools
                                 string name = JsonHelper.GetString(vd, "name");
                                 string expr = JsonHelper.GetString(vd, "expression");
                                 if (!string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(expr))
+                                {
                                     sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "\"{0}\" = {1}", name, expr));
+                                    modifiedVars.Add(name);
+                                    updatedCount++;
+                                }
                             }
                         }
                         File.WriteAllText(eqPath, sb.ToString());
@@ -149,8 +158,43 @@ namespace SolidWorksMcpServer.Tools
                             {
                                 string eqStr = string.Format(CultureInfo.InvariantCulture, "\"{0}\" = {1}", name, expr);
                                 eqMgr.Add3(-1, eqStr, true, (int)swInConfigurationOpts_e.swAllConfiguration, null);
+                                modifiedVars.Add(name);
+                                updatedCount++;
                             }
                         }
+                    }
+                }
+                eqMgr.EvaluateAll();
+                doc.EditRebuild3();
+            }
+            else if (action == "delete")
+            {
+                HashSet<string> toDelete = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (object vObj in vars)
+                {
+                    if (vObj is Dictionary<string, object> vd)
+                    {
+                        string name = JsonHelper.GetString(vd, "name");
+                        if (!string.IsNullOrWhiteSpace(name))
+                            toDelete.Add(name.Trim().Trim('"'));
+                    }
+                    else if (vObj != null)
+                    {
+                        string s = Convert.ToString(vObj, CultureInfo.InvariantCulture).Trim().Trim('"');
+                        if (!string.IsNullOrWhiteSpace(s))
+                            toDelete.Add(s);
+                    }
+                }
+                for (int i = eqMgr.GetCount() - 1; i >= 0; i--)
+                {
+                    string eqLine = eqMgr.get_Equation(i) ?? string.Empty;
+                    int eqPos = eqLine.IndexOf('=');
+                    string lhs = (eqPos > 0 ? eqLine.Substring(0, eqPos) : eqLine).Trim().Trim('"');
+                    if (toDelete.Contains(lhs))
+                    {
+                        eqMgr.Delete(i);
+                        modifiedVars.Add(lhs);
+                        updatedCount++;
                     }
                 }
                 eqMgr.EvaluateAll();
@@ -166,9 +210,22 @@ namespace SolidWorksMcpServer.Tools
                 eqMgr.UpdateValuesFromExternalEquationFile();
                 eqMgr.EvaluateAll();
                 doc.EditRebuild3();
+                updatedCount = eqMgr.GetCount();
             }
 
             int count = eqMgr.GetCount();
+            bool isMutation = action == "set" || action == "add" || action == "delete" || action == "link_file" || action == "sync";
+            if (isMutation && !returnAll)
+            {
+                return new Dictionary<string, object>
+                {
+                    { "ok", true },
+                    { "updated_count", updatedCount },
+                    { "modified_variables", modifiedVars },
+                    { "total_equations", count }
+                };
+            }
+
             List<object> current = new List<object>();
             for (int i = 0; i < count; i++)
             {

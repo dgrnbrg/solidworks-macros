@@ -29,33 +29,34 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_capture_viewport_quad",
-                Description = "Capture a multi-view composite PNG screenshot covering all 7 standard views at a minimum (*Isometric, *Top, *Bottom, *Left, *Right, *Front, *Back) for 3D parts/assemblies (or all drawing sheets if target_doc is a .SLDDRW drawing) with view labels and overall bounding dimensions for multimodal visual self-verification.",
+                Description = "Capture a multi-view composite PNG of standard 3D views (or all sheets for .SLDDRW) with labels and overall dimensions.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "target_doc", JsonHelper.Prop("string", "Optional document title/path.") },
-                    { "views", JsonHelper.ArrayProp("string", "View names to capture (default: [*Isometric, *Top, *Bottom, *Left, *Right, *Front, *Back]). When include_all_standard_views is true, any omitted standard views from the 7-view minimum set are appended automatically.") },
-                    { "include_all_standard_views", JsonHelper.Prop("boolean", "Ensure all 7 minimum standard views (*Isometric, *Top, *Bottom, *Left, *Right, *Front, *Back) are included even if a shorter views list is passed.", true) },
-                    { "sheets", JsonHelper.ArrayProp("string", "Optional drawing sheet names or 1-based numbers when capturing a .SLDDRW document (defaults to all sheets).") },
-                    { "highlight_tokens", JsonHelper.ArrayProp("string", "Optional entity tokens/feature names to highlight before capture.") },
-                    { "panel_width_px", JsonHelper.Prop("integer", "Width of each view panel in pixels.", 640) },
-                    { "panel_height_px", JsonHelper.Prop("integer", "Height of each view panel in pixels.", 480) },
-                    { "save_png_path", JsonHelper.Prop("string", "Optional path to save the composite PNG.") }
+                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") },
+                    { "views", JsonHelper.ArrayProp("string", "View names (default: 7 standard views).") },
+                    { "include_all_standard_views", JsonHelper.Prop("boolean", "Append any missing 7 standard views.", true) },
+                    { "sheets", JsonHelper.ArrayProp("string", "Drawing sheet names/1-based indices.") },
+                    { "highlight_tokens", JsonHelper.ArrayProp("string", "Tokens/features to highlight.") },
+                    { "panel_width_px", JsonHelper.Prop("integer", "Panel width (px).", 640) },
+                    { "panel_height_px", JsonHelper.Prop("integer", "Panel height (px).", 480) },
+                    { "save_png_path", JsonHelper.Prop("string", "Output PNG path.") }
                 }),
                 Handler = args => HandleCaptureQuad(swMgr, args)
             });
 
+            // Internal workaround: uses maximized-frame SaveBMP(path, 0, 0) to avoid the SOLIDWORKS 2026 Connected non-zero SaveBMP blank-white image bug.
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_capture_drawing_sheets",
-                Description = "Capture sharp raster PNG screenshots of one or all sheets in a SOLIDWORKS Drawing (.SLDDRW) using maximized-frame SaveBMP(path, 0, 0) (avoiding the SOLIDWORKS 2026 Connected non-zero SaveBMP blank-white image bug) for 1-call multimodal drawing verification.",
+                Description = "Capture PNG screenshots of one or all .SLDDRW drawing sheets.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "target_doc", JsonHelper.Prop("string", "Optional .SLDDRW drawing title/path (defaults to active drawing).") },
-                    { "sheets", JsonHelper.ArrayProp("string", "Optional sheet names or 1-based sheet indices to capture (defaults to all sheets in the drawing).") },
-                    { "panel_width_px", JsonHelper.Prop("integer", "Width of each sheet panel in the composite PNG.", 1200) },
-                    { "panel_height_px", JsonHelper.Prop("integer", "Height of each sheet panel in the composite PNG.", 850) },
-                    { "save_png_path", JsonHelper.Prop("string", "Optional path to save the composite multi-sheet PNG.") },
-                    { "save_per_sheet_pngs", JsonHelper.Prop("boolean", "When true and save_png_path is set, also write individual <stem>_<sheet>.png files.", false) }
+                    { "target_doc", JsonHelper.Prop("string", ".SLDDRW title/path.") },
+                    { "sheets", JsonHelper.ArrayProp("string", "Sheet names or 1-based indices.") },
+                    { "panel_width_px", JsonHelper.Prop("integer", "Panel width (px).", 1200) },
+                    { "panel_height_px", JsonHelper.Prop("integer", "Panel height (px).", 850) },
+                    { "save_png_path", JsonHelper.Prop("string", "Output composite PNG path.") },
+                    { "save_per_sheet_pngs", JsonHelper.Prop("boolean", "Also save <stem>_<sheet>.png files.", false) }
                 }),
                 Handler = args => HandleCaptureDrawingSheets(swMgr, args)
             });
@@ -63,16 +64,16 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_insert_sketch_picture",
-                Description = "Insert a reference photo or hand sketch onto a planar face/plane and scale it so two pixel points match a real-world distance.",
+                Description = "Insert and calibrate a reference image onto a planar face or plane.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "plane_or_face", JsonHelper.Prop("string", "Target plane or face token (e.g. Front Plane).", "Front Plane") },
-                    { "image_path", JsonHelper.Prop("string", "Absolute path to PNG/JPG/BMP image.") },
-                    { "point1_px", JsonHelper.ArrayProp("number", "First calibration pixel [x, y].") },
-                    { "point2_px", JsonHelper.ArrayProp("number", "Second calibration pixel [x, y].") },
-                    { "real_distance", JsonHelper.Prop("number", "Real-world distance between point1_px and point2_px.") },
-                    { "units", JsonHelper.Prop("string", "Units for real_distance: mm or in.") },
-                    { "transparency", JsonHelper.Prop("number", "Image transparency 0.0 to 1.0.", 0.35) }
+                    { "plane_or_face", JsonHelper.Prop("string", "Target plane or face token.", "Front Plane") },
+                    { "image_path", JsonHelper.Prop("string", "Image path (PNG/JPG/BMP).") },
+                    { "point1_px", JsonHelper.ArrayProp("number", "First pixel [x, y].") },
+                    { "point2_px", JsonHelper.ArrayProp("number", "Second pixel [x, y].") },
+                    { "real_distance", JsonHelper.Prop("number", "Real distance between points.") },
+                    { "units", JsonHelper.Prop("string", "Units: mm or in.") },
+                    { "transparency", JsonHelper.Prop("number", "Transparency 0.0-1.0.", 0.35) }
                 }, "image_path", "point1_px", "point2_px", "real_distance"),
                 Handler = args => HandleInsertSketchPicture(swMgr, args)
             });

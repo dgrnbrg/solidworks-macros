@@ -79,15 +79,6 @@ namespace SolidWorksMcpServer.Protocol
         {
             if (tool == null || string.IsNullOrWhiteSpace(tool.Name))
                 throw new ArgumentException("Tool name cannot be empty.");
-            if (tool.InputSchema != null &&
-                tool.InputSchema.TryGetValue("properties", out object propsObj) &&
-                propsObj is Dictionary<string, object> props &&
-                !props.ContainsKey("agent_id"))
-            {
-                props["agent_id"] = JsonHelper.Prop(
-                    "string",
-                    "Agent/conversation ID holding the exclusive SOLIDWORKS session lock (claim first via sw_connect_status(lock_action='claim', agent_id=..., task=...)).");
-            }
             if (!_tools.ContainsKey(tool.Name))
                 _orderedTools.Add(tool);
             _tools[tool.Name] = tool;
@@ -161,7 +152,7 @@ namespace SolidWorksMcpServer.Protocol
                             }
                         },
                         { "instructions",
-                            "SOLIDWORKS 2026 MCP Server (52 tools, early-bound COM Interop inside a self-healing worker process). " +
+                            "SOLIDWORKS 2026 MCP Server (53 tools, early-bound COM Interop inside a self-healing worker process). " +
                             "MANDATORY EXCLUSIVE SESSION LOCK: Before calling SOLIDWORKS tools, you MUST claim exclusive access via sw_connect_status(lock_action='claim', agent_id='<your Conversation ID>', task='<brief task summary>'), pass that exact 'agent_id' on every subsequent SOLIDWORKS tool call, and release it via sw_connect_status(lock_action='release', agent_id='...') when finished. If SOLIDWORKS is currently locked by another agent, STOP immediately — do NOT override the lock yourself; tell the user SOLIDWORKS is in use by that agent/task and ask whether they want you to work on something else, wait, or force-override via lock_action='force_claim'|'force_unlock'. " +
                             "CRASH / TIMEOUT YIELD & TICKET RULE: Never force-kill SLDWORKS.exe; if SOLIDWORKS crashes or times out and automatic recovery/restart does not succeed immediately, stop, release the session lock, yield to the user to intervene, and output a Debug Bug Ticket (document path, exact tool name + JSON/C# args, HRESULT/exit code + crash_journal_path + stderr_tail, suspected trigger) for another agent to fix. " +
                             "Issue SOLIDWORKS MCP tool calls sequentially (never in parallel; cross-process COM STA mutex enforced). " +
@@ -193,7 +184,7 @@ namespace SolidWorksMcpServer.Protocol
                         {
                             { "name", t.Name },
                             { "description", t.Description },
-                            { "inputSchema", t.InputSchema ?? JsonHelper.Schema(null) }
+                            { "inputSchema", SchemaSanitizer.SanitizeInputSchema(t.Name, t.InputSchema) }
                         });
                     }
                     return MakeResult(id, new Dictionary<string, object> { { "tools", toolSchemas } });
@@ -216,7 +207,7 @@ namespace SolidWorksMcpServer.Protocol
                         out long lockGen,
                         out McpToolResult lockErr))
                     {
-                        return MakeToolCallResultJson(id, lockErr);
+                        return MakeToolCallResultJson(id, lockErr, toolName);
                     }
 
                     bool trackProcessCrash = !SolidWorksMcpServer.Core.SwComExecutionGate.IsOfflineTestMode() &&
@@ -303,7 +294,7 @@ namespace SolidWorksMcpServer.Protocol
                         SolidWorksMcpServer.Core.SwSessionLockManager.ExitToolCall(lockGen);
                     }
 
-                    return MakeToolCallResultJson(id, toolRes);
+                    return MakeToolCallResultJson(id, toolRes, toolName);
                 }
 
                 return MakeError(id, -32601, "Method not found: " + method);
@@ -317,9 +308,23 @@ namespace SolidWorksMcpServer.Protocol
             }
         }
 
-        public static string MakeToolCallResultJson(object id, McpToolResult toolRes)
+        public static string MakeToolCallResultJson(object id, McpToolResult toolRes, string toolName = null)
         {
             McpToolResult safeRes = toolRes ?? McpToolResult.Error("Null tool result.");
+            if (safeRes.Content != null && !string.IsNullOrEmpty(toolName))
+            {
+                foreach (Dictionary<string, object> item in safeRes.Content)
+                {
+                    if (item != null &&
+                        item.TryGetValue("type", out object typeObj) &&
+                        string.Equals(typeObj as string, "text", StringComparison.Ordinal) &&
+                        item.TryGetValue("text", out object textObj) &&
+                        textObj is string textVal)
+                    {
+                        item["text"] = OutputSpillGuard.Apply(toolName, textVal);
+                    }
+                }
+            }
             return MakeResult(id, new Dictionary<string, object>
             {
                 { "content", safeRes.Content },

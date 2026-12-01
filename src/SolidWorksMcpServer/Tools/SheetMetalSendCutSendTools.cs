@@ -15,14 +15,14 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_create_scs_sheet_metal_base",
-                Description = "Create a SOLIDWORKS Sheet Metal Base Flange pre-configured with SendCutSend exact thickness, inside air-bend radius, and K-factor (deprioritized vendor gate applies).",
+                Description = "Create SendCutSend sheet metal base flange with catalog thickness, bend radius, and K-factor.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "sketch_name", JsonHelper.Prop("string", "Closed profile sketch name.") },
-                    { "material", JsonHelper.Prop("string", "SendCutSend material key.", "5052_aluminum", new[] { "5052_aluminum", "6061_aluminum", "mild_steel_1008", "304_stainless", "c260_brass", "c110_copper" }) },
-                    { "thickness_in", JsonHelper.Prop("number", "Nominal gauge thickness in inches (e.g. 0.063, 0.080, 0.125).", 0.063) },
-                    { "confirm_vendor_cost", JsonHelper.Prop("boolean", "Acknowledge Tier 3 SendCutSend vendor cost/lead time vs in-house alternatives.", true) },
-                    { "target_doc", JsonHelper.Prop("string", "Optional document title/path.") }
+                    { "sketch_name", JsonHelper.Prop("string", "Profile sketch name.") },
+                    { "material", JsonHelper.Prop("string", "Material key.", "5052_aluminum", new[] { "5052_aluminum", "6061_aluminum", "mild_steel_1008", "304_stainless", "c260_brass", "c110_copper" }) },
+                    { "thickness_in", JsonHelper.Prop("number", "Gauge thickness (in).", 0.063) },
+                    { "confirm_vendor_cost", JsonHelper.Prop("boolean", "Confirm Tier 3 vendor gate.", true) },
+                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") }
                 }, "sketch_name", "material", "thickness_in"),
                 Handler = args => HandleCreateBaseFlange(swMgr, catalog, args)
             });
@@ -30,16 +30,16 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_add_scs_edge_flange",
-                Description = "Add a SendCutSend press-brake Edge Flange while validating minimum flat/formed flange length against sendcutsend_catalog.json.",
+                Description = "Add SendCutSend edge flange and validate minimum flange length.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "edge_tokens", JsonHelper.ArrayProp("string", "Sheet edge tokens along which to bend the flange.") },
-                    { "length_in", JsonHelper.Prop("number", "Flange length in inches.") },
-                    { "angle_deg", JsonHelper.Prop("number", "Bend angle in degrees.", 90.0) },
-                    { "material", JsonHelper.Prop("string", "SendCutSend material key.", "5052_aluminum") },
-                    { "thickness_in", JsonHelper.Prop("number", "Sheet thickness in inches.", 0.063) },
-                    { "flip", JsonHelper.Prop("boolean", "Flip bend direction.", false) },
-                    { "target_doc", JsonHelper.Prop("string", "Optional document title/path.") }
+                    { "edge_tokens", JsonHelper.ArrayProp("string", "Bend edge tokens.") },
+                    { "length_in", JsonHelper.Prop("number", "Flange length (in).") },
+                    { "angle_deg", JsonHelper.Prop("number", "Bend angle (deg).", 90.0) },
+                    { "material", JsonHelper.Prop("string", "Material key.", "5052_aluminum") },
+                    { "thickness_in", JsonHelper.Prop("number", "Thickness (in).", 0.063) },
+                    { "flip", JsonHelper.Prop("boolean", "Flip bend.", false) },
+                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") }
                 }, "edge_tokens", "length_in"),
                 Handler = args => HandleAddEdgeFlange(swMgr, catalog, args)
             });
@@ -47,15 +47,15 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_add_scs_tab_and_slot",
-                Description = "Cut a weld-free self-fixturing slot with +0.010\" SendCutSend laser slip-fit clearance and corner relief radii on a target face.",
+                Description = "Cut SendCutSend tab-and-slot with slip-fit clearance and corner relief.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "face_token", JsonHelper.Prop("string", "Planar sheet face token receiving the slot.") },
-                    { "center_xyz_in", JsonHelper.ArrayProp("number", "Slot center [x,y,z] in inches.") },
-                    { "tab_width_in", JsonHelper.Prop("number", "Mating tab width in inches.", 0.500) },
-                    { "mating_thickness_in", JsonHelper.Prop("number", "Mating sheet thickness in inches.", 0.063) },
-                    { "slot_clearance_in", JsonHelper.Prop("number", "Total slip clearance in inches (SendCutSend default 0.010).", 0.010) },
-                    { "target_doc", JsonHelper.Prop("string", "Optional document title/path.") }
+                    { "face_token", JsonHelper.Prop("string", "Target face token.") },
+                    { "center_xyz_in", JsonHelper.ArrayProp("number", "Center [x,y,z] (in).") },
+                    { "tab_width_in", JsonHelper.Prop("number", "Tab width (in).", 0.500) },
+                    { "mating_thickness_in", JsonHelper.Prop("number", "Mating thickness (in).", 0.063) },
+                    { "slot_clearance_in", JsonHelper.Prop("number", "Slip clearance (in).", 0.010) },
+                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") }
                 }, "face_token", "center_xyz_in"),
                 Handler = args => HandleAddTabAndSlot(swMgr, args)
             });
@@ -63,12 +63,12 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_export_scs_flat_pattern_dxf",
-                Description = "Flatten sheet metal part and export a clean 1:1 flat-pattern DXF for SendCutSend upload with preflight reminders.",
+                Description = "Export 1:1 flat-pattern DXF for SendCutSend.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "output_dxf_path", JsonHelper.Prop("string", "Target .dxf output path.") },
-                    { "include_bend_lines", JsonHelper.Prop("boolean", "Include bend lines in DXF export.", true) },
-                    { "target_doc", JsonHelper.Prop("string", "Optional document title/path.") }
+                    { "output_dxf_path", JsonHelper.Prop("string", "Output .dxf path.") },
+                    { "include_bend_lines", JsonHelper.Prop("boolean", "Include bend lines.", true) },
+                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") }
                 }, "output_dxf_path"),
                 Handler = args => HandleExportFlatDxf(swMgr, args)
             });
