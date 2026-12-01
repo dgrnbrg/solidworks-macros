@@ -1,0 +1,3202 @@
+{
+  "tools": [
+    {
+      "name": "sw_connect_status",
+      "description": "Inspect SOLIDWORKS connection/open documents, launch/restart via 3DEXPERIENCE in Edge, or manage the multi-agent session lock (status/claim/release/heartbeat/force_claim/force_unlock).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lock_action": {
+            "type": "string",
+            "description": "Session lock action.",
+            "default": "status",
+            "enum": [
+              "status",
+              "claim",
+              "release",
+              "heartbeat",
+              "force_claim",
+              "force_unlock"
+            ]
+          },
+          "agent_id": {
+            "type": "string",
+            "description": "Optional agent/conversation ID for the session lock."
+          },
+          "task": {
+            "type": "string",
+            "description": "Brief task summary shown on lock status."
+          },
+          "lease_ttl_seconds": {
+            "type": "integer",
+            "description": "Idle lock timeout in seconds.",
+            "default": 900
+          },
+          "abort_running_worker": {
+            "type": "boolean",
+            "description": "Terminate active worker PID on force_claim/force_unlock.",
+            "default": true
+          },
+          "launch_if_closed": {
+            "type": "boolean",
+            "description": "Launch SOLIDWORKS via 3DEXPERIENCE in Edge if closed.",
+            "default": false
+          },
+          "restart_if_running": {
+            "type": "boolean",
+            "description": "Restart SOLIDWORKS via 3DEXPERIENCE in Edge.",
+            "default": false
+          },
+          "force_restart": {
+            "type": "boolean",
+            "description": "Force restart even with unsaved changes.",
+            "default": false
+          },
+          "wait_timeout_seconds": {
+            "type": "integer",
+            "description": "Max seconds to wait for COM registration.",
+            "default": 90
+          },
+          "minimize_cef_ui": {
+            "type": "boolean",
+            "description": "Unpin Task Pane and unload AURA add-in.",
+            "default": false
+          },
+          "include_all_loaded_docs": {
+            "type": "boolean",
+            "description": "Include hidden/referenced component docs in open_documents.",
+            "default": false
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_open_or_import_document",
+      "description": "Open a SOLIDWORKS file (.SLDPRT, .SLDASM, .SLDDRW) or import neutral CAD (.STEP, .STP, .IGES, .X_T), optionally enforcing MMGS or IPS units.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "type": "string",
+            "description": "Absolute path to the CAD file."
+          },
+          "unit_override": {
+            "type": "string",
+            "description": "Optional unit system override: MMGS or IPS."
+          }
+        },
+        "required": [
+          "file_path"
+        ]
+      }
+    },
+    {
+      "name": "sw_create_document",
+      "description": "Create a new SOLIDWORKS part, assembly, or drawing and enforce domain-appropriate units (MMGS for 3D printing/Gridfinity/KiCad; IPS for woodworking/CNC/electrical/SendCutSend).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_type": {
+            "type": "string",
+            "description": "Document type: part, assembly, or drawing.",
+            "default": "part",
+            "enum": [
+              "part",
+              "assembly",
+              "drawing"
+            ]
+          },
+          "domain": {
+            "type": "string",
+            "description": "Shop domain determining unit system.",
+            "default": "3d_printing",
+            "enum": [
+              "3d_printing",
+              "gridfinity",
+              "electronics_kicad",
+              "woodworking",
+              "cnc_furniture_and_jigs",
+              "residential_electrical",
+              "sheet_metal_sendcutsend"
+            ]
+          },
+          "save_path": {
+            "type": "string",
+            "description": "Optional file path to save immediately."
+          },
+          "template_path": {
+            "type": "string",
+            "description": "Optional custom .PRTDOT/.ASMDOT/.DRWDOT template path."
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_save_document",
+      "description": "Save the active (or specified) SOLIDWORKS document(s), optionally saving only dirty referenced sub-components via GetSaveFlag() instead of re-saving clean subassembly trees. When saving a Drawing (.SLDDRW), automatically exports/updates its multi-sheet .PDF by default (export_pdf=true).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target_doc": {
+            "type": "string",
+            "description": "Optional document title/path; defaults to active document."
+          },
+          "target_docs": {
+            "type": "array",
+            "description": "Batch mode: optional list of open document titles/paths to save in one call.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "save_path": {
+            "type": "string",
+            "description": "Optional SaveAs path (single-document mode)."
+          },
+          "save_all_components": {
+            "type": "boolean",
+            "description": "Save dirty referenced assembly components (checks GetSaveFlag() to skip clean components).",
+            "default": false
+          },
+          "check_mate_health": {
+            "type": "boolean",
+            "description": "Attach fast top-level mate_health summary (<5ms) on assembly saves.",
+            "default": true
+          },
+          "export_pdf": {
+            "type": "boolean",
+            "description": "When saving a Drawing (.SLDDRW), automatically export/update the multi-sheet .PDF alongside it (set false only if pausing for clarifying questions before immediate further edits).",
+            "default": true
+          },
+          "export_pdf_path": {
+            "type": "string",
+            "description": "Optional custom .PDF output path when saving a Drawing (.SLDDRW)."
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_export_document",
+      "description": "Export active SOLIDWORKS model to STEP, STL, 3MF, DXF, DWG, or PDF.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "format": {
+            "type": "string",
+            "description": "Output format.",
+            "default": "step",
+            "enum": [
+              "step",
+              "stl",
+              "3mf",
+              "dxf",
+              "dwg",
+              "pdf"
+            ]
+          },
+          "output_path": {
+            "type": "string",
+            "description": "Target output file path."
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Optional document title/path."
+          }
+        },
+        "required": [
+          "format",
+          "output_path"
+        ]
+      }
+    },
+    {
+      "name": "sw_get_shop_profile",
+      "description": "Query the shop equipment profile, manufacturing preference hierarchy, McMaster inserts, CNC bits, woodworking limits, Gridfinity specs, or SendCutSend material/bend catalog.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "section": {
+            "type": "string",
+            "description": "Profile section to return.",
+            "default": "all",
+            "enum": [
+              "all",
+              "hierarchy",
+              "printing_3d",
+              "gridfinity",
+              "electronics_and_electrical",
+              "airflow_and_pneumatics",
+              "cnc_carving",
+              "woodworking",
+              "sheet_metal_sendcutsend",
+              "sendcutsend_catalog"
+            ]
+          },
+          "material": {
+            "type": "string",
+            "description": "Optional SendCutSend material key (e.g. 5052_aluminum, mild_steel_1008)."
+          },
+          "thickness_in": {
+            "type": "number",
+            "description": "Optional thickness in inches to look up exact SendCutSend bend/flange rules."
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_inspect_model_summary",
+      "description": "Return 3D bounding box, bodies/components, mass properties (parts default true, assemblies default false), and units.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target_doc": {
+            "type": "string",
+            "description": "Document title/path."
+          },
+          "units": {
+            "type": "string",
+            "description": "Units: mm, in, or m."
+          },
+          "include_mass_properties": {
+            "type": "boolean",
+            "description": "Compute IMassProperty2 metrics (parts default true, assemblies default false)."
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_inspect_feature_tree",
+      "description": "Inspect FeatureManager tree features, sketch constraint states, and rebuild errors (compact summary by default).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target_doc": {
+            "type": "string",
+            "description": "Document title/path."
+          },
+          "include_subfeatures": {
+            "type": "boolean",
+            "description": "Include sub-features/sketches.",
+            "default": true
+          },
+          "summary_only": {
+            "type": "boolean",
+            "description": "Return compact summary instead of full feature list.",
+            "default": true
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_inspect_topology_datums",
+      "description": "Extract planar mounting faces, cylindrical holes/bosses, hole patterns, and PCB outlines (compact summary by default).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target_doc": {
+            "type": "string",
+            "description": "Document title/path."
+          },
+          "units": {
+            "type": "string",
+            "description": "Units: mm or in."
+          },
+          "extract_planar_datums": {
+            "type": "boolean",
+            "description": "Rank largest planar datum faces.",
+            "default": true
+          },
+          "extract_hole_patterns": {
+            "type": "boolean",
+            "description": "Group cylindrical holes and bolt patterns.",
+            "default": true
+          },
+          "pcb_mode": {
+            "type": "boolean",
+            "description": "Extract KiCad PCB outline and mounting holes.",
+            "default": false
+          },
+          "max_faces": {
+            "type": "integer",
+            "description": "Max planar faces to return.",
+            "default": 25
+          },
+          "summary_only": {
+            "type": "boolean",
+            "description": "Return compact top-N summary instead of all faces/holes.",
+            "default": true
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_inspect_assembly_joints",
+      "description": "Scan an assembly in global coords to pair coaxial holes into joint stacks, check clearances, and recommend McMaster hardware.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target_doc": {
+            "type": "string",
+            "description": "Assembly title/path."
+          },
+          "units": {
+            "type": "string",
+            "description": "Units: mm or in."
+          },
+          "nut_style": {
+            "type": "string",
+            "description": "Through-bolted nut style.",
+            "default": "nylock",
+            "enum": [
+              "nylock",
+              "hex_nut",
+              "jam_nut_stack"
+            ]
+          },
+          "material": {
+            "type": "string",
+            "description": "Preferred fastener material.",
+            "default": "18-8 Stainless Steel"
+          },
+          "max_hole_diameter_mm": {
+            "type": "number",
+            "description": "Max hole diameter (mm) to scan.",
+            "default": 16
+          },
+          "include_single_component_holes": {
+            "type": "boolean",
+            "description": "Include isolated single-part holes.",
+            "default": false
+          },
+          "top_level_only": {
+            "type": "boolean",
+            "description": "Fast top-level + boundary scan (false requires include_components).",
+            "default": true
+          },
+          "include_subassembly_boundary_joints": {
+            "type": "boolean",
+            "description": "Scan subassembly boundary joints when top_level_only is true.",
+            "default": true
+          },
+          "include_components": {
+            "type": "array",
+            "description": "Subset of component names/paths/patterns.",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_measure_clearance",
+      "description": "Run subset assembly interference detection (requires include_components) or measure min distance between entity_a and entity_b.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target_doc": {
+            "type": "string",
+            "description": "Document title/path."
+          },
+          "entity_a": {
+            "type": "string",
+            "description": "First entity selector for ClosestDistance."
+          },
+          "entity_b": {
+            "type": "string",
+            "description": "Second entity selector for ClosestDistance."
+          },
+          "include_components": {
+            "type": "array",
+            "description": "Subset of 2-40 component names/paths/patterns for interference check.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "ignore_pairs": {
+            "type": "array",
+            "description": "Pairs [{component_a, component_b}] to ignore.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "units": {
+            "type": "string",
+            "description": "Units: mm or in."
+          },
+          "exclude_expected_thread_engagements": {
+            "type": "boolean",
+            "description": "Filter out expected thread overlaps.",
+            "default": false
+          },
+          "exclude_same_subassembly_pairs": {
+            "type": "boolean",
+            "description": "Skip pairs within the same subassembly.",
+            "default": true
+          },
+          "group_by_pair": {
+            "type": "boolean",
+            "description": "Group interferences by component pair.",
+            "default": true
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_capture_viewport_quad",
+      "description": "Capture a multi-view composite PNG of standard 3D views (or all sheets for .SLDDRW) with labels and overall dimensions.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target_doc": {
+            "type": "string",
+            "description": "Document title/path."
+          },
+          "views": {
+            "type": "array",
+            "description": "View names (default: 7 standard views).",
+            "items": {
+              "type": "string"
+            }
+          },
+          "include_all_standard_views": {
+            "type": "boolean",
+            "description": "Append any missing 7 standard views.",
+            "default": true
+          },
+          "sheets": {
+            "type": "array",
+            "description": "Drawing sheet names/1-based indices.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "highlight_tokens": {
+            "type": "array",
+            "description": "Tokens/features to highlight.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "panel_width_px": {
+            "type": "integer",
+            "description": "Panel width (px).",
+            "default": 640
+          },
+          "panel_height_px": {
+            "type": "integer",
+            "description": "Panel height (px).",
+            "default": 480
+          },
+          "save_png_path": {
+            "type": "string",
+            "description": "Output PNG path."
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_capture_drawing_sheets",
+      "description": "Capture PNG screenshots of one or all .SLDDRW drawing sheets.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target_doc": {
+            "type": "string",
+            "description": ".SLDDRW title/path."
+          },
+          "sheets": {
+            "type": "array",
+            "description": "Sheet names or 1-based indices.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "panel_width_px": {
+            "type": "integer",
+            "description": "Panel width (px).",
+            "default": 1200
+          },
+          "panel_height_px": {
+            "type": "integer",
+            "description": "Panel height (px).",
+            "default": 850
+          },
+          "save_png_path": {
+            "type": "string",
+            "description": "Output composite PNG path."
+          },
+          "save_per_sheet_pngs": {
+            "type": "boolean",
+            "description": "Also save <stem>_<sheet>.png files.",
+            "default": false
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_insert_sketch_picture",
+      "description": "Insert and calibrate a reference image onto a planar face or plane.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plane_or_face": {
+            "type": "string",
+            "description": "Target plane or face token.",
+            "default": "Front Plane"
+          },
+          "image_path": {
+            "type": "string",
+            "description": "Image path (PNG/JPG/BMP)."
+          },
+          "point1_px": {
+            "type": "array",
+            "description": "First pixel [x, y].",
+            "items": {
+              "type": "number"
+            }
+          },
+          "point2_px": {
+            "type": "array",
+            "description": "Second pixel [x, y].",
+            "items": {
+              "type": "number"
+            }
+          },
+          "real_distance": {
+            "type": "number",
+            "description": "Real distance between points."
+          },
+          "units": {
+            "type": "string",
+            "description": "Units: mm or in."
+          },
+          "transparency": {
+            "type": "number",
+            "description": "Transparency 0.0-1.0.",
+            "default": 0.35
+          }
+        },
+        "required": [
+          "image_path",
+          "point1_px",
+          "point2_px",
+          "real_distance"
+        ]
+      }
+    },
+    {
+      "name": "sw_manage_equations",
+      "description": "Read, add, update, delete, or link equations.txt global variables.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "Operation to perform.",
+            "default": "get",
+            "enum": [
+              "get",
+              "set",
+              "add",
+              "delete",
+              "link_file",
+              "sync"
+            ]
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Document title/path."
+          },
+          "equations_txt_path": {
+            "type": "string",
+            "description": "Path to shared equations.txt."
+          },
+          "variables": {
+            "type": "array",
+            "description": "List of {name, expression} variables (or {name} for delete).",
+            "items": {
+              "type": "object"
+            }
+          },
+          "return_all": {
+            "type": "boolean",
+            "description": "Return full equations list after mutation.",
+            "default": false
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "sw_create_2d_sketch",
+      "description": "Create a 2D sketch (or batch 'sketches') on a plane/face with model-space coords, relations, dimensions, and auto-fully-define.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plane_or_face": {
+            "type": "string",
+            "description": "Plane name or face token.",
+            "default": "Front Plane"
+          },
+          "sketch_name": {
+            "type": "string",
+            "description": "Sketch name."
+          },
+          "units": {
+            "type": "string",
+            "description": "Units: mm, in, or m."
+          },
+          "model_space_coords": {
+            "type": "boolean",
+            "description": "Project 3D coords via ModelToSketchTransform (true) or use raw 2D (false).",
+            "default": true
+          },
+          "entities": {
+            "type": "array",
+            "description": "Entities ({id?, type: 'line'|'centerline'|'polyline'|'circle'|'rect_center'|'rect_corner'|'arc_3pt'|'slot'|'polygon'|'spline', ...}).",
+            "items": {
+              "type": "object"
+            }
+          },
+          "relations": {
+            "type": "array",
+            "description": "Geometric relations [{type, entities, centerline?}].",
+            "items": {
+              "type": "object"
+            }
+          },
+          "dimensions": {
+            "type": "array",
+            "description": "Driving dimensions [{type?, entity?, from?, to?, value?, expression?, name?}].",
+            "items": {
+              "type": "object"
+            }
+          },
+          "constraints": {
+            "type": "array",
+            "description": "Legacy constraint names or relation objects.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "auto_fully_define": {
+            "type": "boolean",
+            "description": "Auto-run FullyDefineSketch.",
+            "default": true
+          },
+          "close_sketch": {
+            "type": "boolean",
+            "description": "Exit sketch after creation.",
+            "default": true
+          },
+          "sketches": {
+            "type": "array",
+            "description": "Batch sketch specs in one Undo transaction.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Document title/path."
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_create_3d_guide_sketch",
+      "description": "Create a 3D sketch (or batch 'sketches') of lines/splines for sweeps and lofts.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sketch_name": {
+            "type": "string",
+            "description": "3D sketch name."
+          },
+          "units": {
+            "type": "string",
+            "description": "Units: mm, in, or m."
+          },
+          "curves": {
+            "type": "array",
+            "description": "3D curves: {type: 'spline'|'line', points: [[x,y,z], ...]}.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "sketches": {
+            "type": "array",
+            "description": "Batch 3D sketch specs in one Undo transaction.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Document title/path."
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_create_reference_geometry",
+      "description": "Create a reference plane, axis, or coordinate system (or batch 'items').",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "Reference type.",
+            "default": "plane",
+            "enum": [
+              "plane",
+              "axis",
+              "coord_sys"
+            ]
+          },
+          "references": {
+            "type": "array",
+            "description": "Reference names or face/edge tokens.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "offset": {
+            "type": "number",
+            "description": "Plane offset distance.",
+            "default": 0
+          },
+          "angle_deg": {
+            "type": "number",
+            "description": "Plane angle (deg).",
+            "default": 0
+          },
+          "flip": {
+            "type": "boolean",
+            "description": "Flip offset/angle direction.",
+            "default": false
+          },
+          "name": {
+            "type": "string",
+            "description": "Reference feature name."
+          },
+          "units": {
+            "type": "string",
+            "description": "Offset units: mm, in, or m."
+          },
+          "origin_xyz": {
+            "type": "array",
+            "description": "Origin [x,y,z] for coord_sys.",
+            "items": {
+              "type": "number"
+            }
+          },
+          "items": {
+            "type": "array",
+            "description": "Batch ref geometry specs.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Document title/path."
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_extrude_boss_or_cut",
+      "description": "Extrude a boss or cut from a sketch (or inline 'sketch' / batch 'operations').",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sketch_name": {
+            "type": "string",
+            "description": "Sketch feature name (omit for operations batch)."
+          },
+          "sketch": {
+            "type": "object",
+            "description": "Inline 2D sketch spec created before extruding."
+          },
+          "mode": {
+            "type": "string",
+            "description": "boss or cut.",
+            "default": "boss",
+            "enum": [
+              "boss",
+              "cut"
+            ]
+          },
+          "is_cut": {
+            "type": "boolean",
+            "description": "True for cut, false for boss.",
+            "default": false
+          },
+          "depth": {
+            "type": "number",
+            "description": "Extrude depth.",
+            "default": 1
+          },
+          "depth2": {
+            "type": "number",
+            "description": "Direction 2 depth.",
+            "default": 0
+          },
+          "start_offset": {
+            "type": "number",
+            "description": "Signed start offset from sketch plane.",
+            "default": 0
+          },
+          "start_offset_mode": {
+            "type": "string",
+            "description": "Positive offset axis: model_positive or sketch_normal.",
+            "default": "model_positive",
+            "enum": [
+              "model_positive",
+              "sketch_normal"
+            ]
+          },
+          "through_all": {
+            "type": "boolean",
+            "description": "Through All end condition.",
+            "default": false
+          },
+          "through_all_both": {
+            "type": "boolean",
+            "description": "Through All - Both Directions.",
+            "default": false
+          },
+          "mid_plane": {
+            "type": "boolean",
+            "description": "Mid Plane end condition.",
+            "default": false
+          },
+          "flip_direction": {
+            "type": "boolean",
+            "description": "Flip extrude direction.",
+            "default": false
+          },
+          "draft_deg": {
+            "type": "number",
+            "description": "Draft angle (deg).",
+            "default": 0
+          },
+          "merge": {
+            "type": "boolean",
+            "description": "Merge with existing solid.",
+            "default": true
+          },
+          "feature_name": {
+            "type": "string",
+            "description": "Feature name."
+          },
+          "hide_sketch": {
+            "type": "boolean",
+            "description": "Hide consumed sketch.",
+            "default": false
+          },
+          "operations": {
+            "type": "array",
+            "description": "Batch extrude specs in one Undo transaction.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "units": {
+            "type": "string",
+            "description": "Units: mm, in, or m."
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Document title/path."
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_revolve_boss_or_cut",
+      "description": "Create a revolved boss or cut (or batch 'operations') from a sketch with centerline axis.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sketch_name": {
+            "type": "string",
+            "description": "Sketch feature name (omit for operations batch)."
+          },
+          "sketch": {
+            "type": "object",
+            "description": "Inline 2D sketch spec created before revolving."
+          },
+          "mode": {
+            "type": "string",
+            "description": "boss or cut.",
+            "default": "boss",
+            "enum": [
+              "boss",
+              "cut"
+            ]
+          },
+          "is_cut": {
+            "type": "boolean",
+            "description": "True for cut, false for boss.",
+            "default": false
+          },
+          "angle_deg": {
+            "type": "number",
+            "description": "Revolution angle (deg).",
+            "default": 360
+          },
+          "merge": {
+            "type": "boolean",
+            "description": "Merge result.",
+            "default": true
+          },
+          "feature_name": {
+            "type": "string",
+            "description": "Feature name."
+          },
+          "hide_sketch": {
+            "type": "boolean",
+            "description": "Hide consumed sketch.",
+            "default": false
+          },
+          "operations": {
+            "type": "array",
+            "description": "Batch revolve specs in one Undo transaction.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Document title/path."
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_create_airflow_loft_or_sweep",
+      "description": "Create an airflow/duct loft or sweep (or circular_diameter sweep) with optional shelling.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "description": "loft or sweep.",
+            "default": "loft",
+            "enum": [
+              "loft",
+              "sweep"
+            ]
+          },
+          "profiles": {
+            "type": "array",
+            "description": "Ordered closed profile sketch names.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "path_sketch": {
+            "type": "string",
+            "description": "Path sketch name (for sweep)."
+          },
+          "circular_diameter": {
+            "type": "number",
+            "description": "Outer diameter for Circular Profile sweep.",
+            "default": 0
+          },
+          "guide_curves": {
+            "type": "array",
+            "description": "Guide curve sketch names.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "start_tangent_normal": {
+            "type": "boolean",
+            "description": "Normal-to-Profile tangency on lofts.",
+            "default": true
+          },
+          "wall_thickness_mm": {
+            "type": "number",
+            "description": "Optional thin-wall thickness (mm).",
+            "default": 0
+          },
+          "merge": {
+            "type": "boolean",
+            "description": "Merge with solid.",
+            "default": true
+          },
+          "units": {
+            "type": "string",
+            "description": "Units: mm or in."
+          },
+          "feature_name": {
+            "type": "string",
+            "description": "Feature name."
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Document title/path."
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_shell_duct_or_body",
+      "description": "Hollow a solid body leaving selected faces open.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thickness": {
+            "type": "number",
+            "description": "Wall thickness."
+          },
+          "open_face_tokens": {
+            "type": "array",
+            "description": "Face tokens to remove.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "outward": {
+            "type": "boolean",
+            "description": "Shell outward.",
+            "default": false
+          },
+          "units": {
+            "type": "string",
+            "description": "Units: mm or in."
+          },
+          "feature_name": {
+            "type": "string",
+            "description": "Feature name."
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Document title/path."
+          }
+        },
+        "required": [
+          "thickness",
+          "open_face_tokens"
+        ]
+      }
+    },
+    {
+      "name": "sw_fillet_or_chamfer",
+      "description": "Apply fillets or chamfers to edge/face tokens (or batch 'operations').",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "fillet or chamfer.",
+            "default": "fillet",
+            "enum": [
+              "fillet",
+              "chamfer"
+            ]
+          },
+          "edge_or_face_tokens": {
+            "type": "array",
+            "description": "Edge or face tokens.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "size": {
+            "type": "number",
+            "description": "Fillet radius or chamfer distance."
+          },
+          "angle_deg": {
+            "type": "number",
+            "description": "Chamfer angle (deg).",
+            "default": 45
+          },
+          "units": {
+            "type": "string",
+            "description": "Units: mm or in."
+          },
+          "feature_name": {
+            "type": "string",
+            "description": "Feature name."
+          },
+          "operations": {
+            "type": "array",
+            "description": "Batch fillet/chamfer specs.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Document title/path."
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_pattern_or_mirror",
+      "description": "Create linear, circular, or mirror patterns of features/bodies (or batch 'operations').",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "linear, circular, or mirror.",
+            "default": "linear",
+            "enum": [
+              "linear",
+              "circular",
+              "mirror"
+            ]
+          },
+          "feature_names": {
+            "type": "array",
+            "description": "Features to pattern/mirror.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "direction_ref": {
+            "type": "string",
+            "description": "Edge/axis/plane token."
+          },
+          "count": {
+            "type": "integer",
+            "description": "Instance count.",
+            "default": 2
+          },
+          "spacing": {
+            "type": "number",
+            "description": "Linear spacing or circular angle (deg).",
+            "default": 1
+          },
+          "flip": {
+            "type": "boolean",
+            "description": "Flip direction.",
+            "default": false
+          },
+          "units": {
+            "type": "string",
+            "description": "Units: mm or in."
+          },
+          "operations": {
+            "type": "array",
+            "description": "Batch pattern/mirror specs.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Document title/path."
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_hole_preset",
+      "description": "Create Hole Wizard fastener holes (clearance, counterbore, countersink, tapped, 3dp_self_thread, slots) or shop presets at [x,y,z] locations on a planar face (or batch 'operations').",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "preset_type": {
+            "type": "string",
+            "description": "Hole category or shop preset.",
+            "default": "clearance",
+            "enum": [
+              "clearance",
+              "counterbore",
+              "countersink",
+              "tapped",
+              "3dp_self_thread",
+              "cbore_slot",
+              "csink_slot",
+              "clearance_slot",
+              "fastener_thru",
+              "mcmaster_insert",
+              "forstner_metric",
+              "qcw_dowel_grid",
+              "domino_mortise",
+              "blum_hinge_cup",
+              "npt_1_8_vac_tap"
+            ]
+          },
+          "size": {
+            "type": "string",
+            "description": "Fastener size (e.g. M3, M4, M6, #6-32, 1/4-20). Alias of preset_id."
+          },
+          "preset_id": {
+            "type": "string",
+            "description": "Specific ID (e.g. M4, 1/4-20, 94180A333, 20mm, 5x30)."
+          },
+          "fit": {
+            "type": "string",
+            "description": "Clearance or tap fit.",
+            "default": "normal",
+            "enum": [
+              "close",
+              "tight",
+              "normal",
+              "loose"
+            ]
+          },
+          "hardware_type": {
+            "type": "string",
+            "description": "Head style for counterbore/countersink/slots.",
+            "default": "shcs",
+            "enum": [
+              "shcs",
+              "bhcs",
+              "hex_bolt",
+              "hex_cap",
+              "pan",
+              "flat_head_90",
+              "flat_head_82",
+              "flat_head_100"
+            ]
+          },
+          "face_token": {
+            "type": "string",
+            "description": "Target planar face token or plane name."
+          },
+          "locations": {
+            "type": "array",
+            "description": "Array of 3D [x,y,z] hole centers.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "through_all": {
+            "type": "boolean",
+            "description": "Through-all end condition."
+          },
+          "depth": {
+            "type": "number",
+            "description": "Blind hole depth."
+          },
+          "thread_depth": {
+            "type": "number",
+            "description": "Thread depth for tapped holes."
+          },
+          "cbore_diameter": {
+            "type": "number",
+            "description": "Override counterbore diameter."
+          },
+          "cbore_depth": {
+            "type": "number",
+            "description": "Override counterbore depth."
+          },
+          "head_clearance": {
+            "type": "number",
+            "description": "Axial head recess depth."
+          },
+          "wrench_clearance": {
+            "type": "boolean",
+            "description": "Enlarge hex_bolt counterbore for socket wrench.",
+            "default": false
+          },
+          "near_csink": {
+            "type": "boolean",
+            "description": "Enable near-side entry countersink."
+          },
+          "slot_length": {
+            "type": "number",
+            "description": "Center-to-center slot length."
+          },
+          "in_context_concentric_targets": {
+            "type": "array",
+            "description": "External circular edge/face selectors for concentric constraints.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "relations": {
+            "type": "array",
+            "description": "Relations referencing h0, h1, ..., Origin.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "dimensions": {
+            "type": "array",
+            "description": "Dimensions referencing h0, h1, ..., Origin.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "auto_fully_define": {
+            "type": "boolean",
+            "description": "Auto-fully-define location sketch.",
+            "default": true
+          },
+          "operations": {
+            "type": "array",
+            "description": "Batch hole_preset specs.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "units": {
+            "type": "string",
+            "description": "Units: mm or in."
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Document title/path."
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_create_gridfinity",
+      "description": "Generate a standard Gridfinity bin or baseplate in MMGS.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "bin or baseplate.",
+            "default": "bin",
+            "enum": [
+              "bin",
+              "baseplate"
+            ]
+          },
+          "units_x": {
+            "type": "integer",
+            "description": "Grid units along X.",
+            "default": 1
+          },
+          "units_y": {
+            "type": "integer",
+            "description": "Grid units along Y.",
+            "default": 2
+          },
+          "height_u": {
+            "type": "integer",
+            "description": "Bin height in 7mm U units.",
+            "default": 4
+          },
+          "include_stacking_lip": {
+            "type": "boolean",
+            "description": "Include 4.4mm stacking lip.",
+            "default": true
+          },
+          "magnet_pockets": {
+            "type": "boolean",
+            "description": "Cut 6.5x2.4mm magnet pockets.",
+            "default": true
+          },
+          "m3_screw_holes": {
+            "type": "boolean",
+            "description": "Cut 3.0mm M3 screw holes.",
+            "default": false
+          },
+          "wall_thickness_mm": {
+            "type": "number",
+            "description": "Wall thickness (mm).",
+            "default": 1.2
+          },
+          "floor_thickness_mm": {
+            "type": "number",
+            "description": "Floor thickness (mm).",
+            "default": 2
+          },
+          "hollow_interior": {
+            "type": "boolean",
+            "description": "Cut hollow interior cavity.",
+            "default": true
+          },
+          "embossed_label": {
+            "type": "string",
+            "description": "Optional label text."
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Document title/path."
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_boolean_or_fixture_cavity",
+      "description": "Insert a component body into a fixture part and subtract or indent a cavity.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "operation": {
+            "type": "string",
+            "description": "subtract, indent, or common.",
+            "default": "indent",
+            "enum": [
+              "subtract",
+              "indent",
+              "common"
+            ]
+          },
+          "target_body": {
+            "type": "string",
+            "description": "Target fixture body name."
+          },
+          "tool_step_or_part_path": {
+            "type": "string",
+            "description": "External SLDPRT/STEP tool body path."
+          },
+          "tool_body_name": {
+            "type": "string",
+            "description": "Existing tool body name."
+          },
+          "clearance_offset": {
+            "type": "number",
+            "description": "Cavity clearance offset.",
+            "default": 0.01
+          },
+          "wall_thickness": {
+            "type": "number",
+            "description": "Indent shell thickness.",
+            "default": 0.25
+          },
+          "keep_tool_body": {
+            "type": "boolean",
+            "description": "Keep tool body after boolean.",
+            "default": false
+          },
+          "units": {
+            "type": "string",
+            "description": "Units: mm or in."
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Document title/path."
+          }
+        },
+        "required": [
+          "operation",
+          "target_body"
+        ]
+      }
+    },
+    {
+      "name": "sw_create_bending_form",
+      "description": "Generate an offset curved lamination form/caul from a curved face token.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target_curved_face_token": {
+            "type": "string",
+            "description": "Curved face token."
+          },
+          "veneer_ply_count": {
+            "type": "integer",
+            "description": "Veneer ply count.",
+            "default": 5
+          },
+          "ply_thickness": {
+            "type": "number",
+            "description": "Single ply thickness.",
+            "default": 0.0625
+          },
+          "breather_allowance": {
+            "type": "number",
+            "description": "Vacuum breather allowance.",
+            "default": 0.03
+          },
+          "caul_thickness": {
+            "type": "number",
+            "description": "Form/caul shell thickness.",
+            "default": 0.5
+          },
+          "units": {
+            "type": "string",
+            "description": "Units: in or mm."
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Document title/path."
+          }
+        },
+        "required": [
+          "target_curved_face_token"
+        ]
+      }
+    },
+    {
+      "name": "sw_engrave_or_emboss_label",
+      "description": "Engrave or emboss text on planar faces (or batch 'labels') with tool recommendations.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "face_token": {
+            "type": "string",
+            "description": "Target planar face token or plane name."
+          },
+          "text": {
+            "type": "string",
+            "description": "Label text."
+          },
+          "origin_xyz": {
+            "type": "array",
+            "description": "Text start point [x,y,z].",
+            "items": {
+              "type": "number"
+            }
+          },
+          "font_height": {
+            "type": "number",
+            "description": "Text height.",
+            "default": 0.35
+          },
+          "depth": {
+            "type": "number",
+            "description": "Cut/boss depth.",
+            "default": 0.03
+          },
+          "material_context": {
+            "type": "string",
+            "description": "wood, corian_acrylic, or 3d_print.",
+            "default": "wood",
+            "enum": [
+              "wood",
+              "corian_acrylic",
+              "3d_print"
+            ]
+          },
+          "emboss": {
+            "type": "boolean",
+            "description": "Raised boss instead of cut.",
+            "default": false
+          },
+          "labels": {
+            "type": "array",
+            "description": "Batch label specs.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "units": {
+            "type": "string",
+            "description": "Units: in or mm."
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Document title/path."
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_build_part_features",
+      "description": "Build or rebuild a parametric part in one Undo transaction with optional save_after, capture_quad, and summary.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reset_first": {
+            "type": "boolean",
+            "description": "Clear user features/sketches before building.",
+            "default": false
+          },
+          "units": {
+            "type": "string",
+            "description": "Default units: mm, in, or m."
+          },
+          "equations": {
+            "type": "object",
+            "description": "Optional equations args applied before features."
+          },
+          "features": {
+            "type": "array",
+            "description": "Ordered steps [{op:'ref_plane'|'sketch_2d'|'sketch_3d'|'extrude'|'revolve'|'hole_wizard'|'hole_preset'|'fillet'|'chamfer'|'shell'|'pattern'|'mirror'|'label'|'teardrop'|'crisscross_bridge'|'joinery', ...}].",
+            "items": {
+              "type": "object"
+            }
+          },
+          "auto_fully_define": {
+            "type": "boolean",
+            "description": "Auto-fully-define 2D sketches.",
+            "default": true
+          },
+          "keep_sketches_visible": {
+            "type": "boolean",
+            "description": "Leave newly created sketches visible.",
+            "default": false
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Document title/path."
+          },
+          "save_after": {
+            "type": "boolean",
+            "description": "Save document after edit.",
+            "default": false
+          },
+          "capture_quad": {
+            "type": "boolean",
+            "description": "Attach multi-view viewport PNG after edit.",
+            "default": false
+          },
+          "return_summary": {
+            "type": "boolean",
+            "description": "Include compact {bodies, features, rebuild_errors, bbox} summary.",
+            "default": true
+          }
+        },
+        "required": [
+          "features"
+        ]
+      }
+    },
+    {
+      "name": "sw_invoke_repo_addin_tool",
+      "description": "Invoke repo SOLIDWORKS add-ins/macros (ExportFacesToDXF, 3DPrintDFM, Joinery) headlessly.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tool": {
+            "type": "string",
+            "description": "Tool identifier.",
+            "default": "export_faces_dxf",
+            "enum": [
+              "export_faces_dxf",
+              "3dprint_teardrop",
+              "3dprint_bridge",
+              "joinery"
+            ]
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Document title/path."
+          },
+          "face_tokens": {
+            "type": "array",
+            "description": "Face tokens to scope operation.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "edge_tokens": {
+            "type": "array",
+            "description": "Edge tokens for joinery.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "body_names": {
+            "type": "array",
+            "description": "Body names in multibody parts.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "bed_plane_or_face": {
+            "type": "string",
+            "description": "Print bed plane/face (3dprint_*)."
+          },
+          "build_direction": {
+            "type": "array",
+            "description": "Print bed normal [x,y,z] (3dprint_*).",
+            "items": {
+              "type": "number"
+            }
+          },
+          "flip_bed_direction": {
+            "type": "boolean",
+            "description": "Invert bed direction (3dprint_*).",
+            "default": false
+          },
+          "overhang_angle_deg": {
+            "type": "number",
+            "description": "Teardrop overhang angle (deg).",
+            "default": 40
+          },
+          "enable_cap": {
+            "type": "boolean",
+            "description": "Cap teardrop apex height.",
+            "default": true
+          },
+          "max_cap_height_mm": {
+            "type": "number",
+            "description": "Max teardrop cap height (mm).",
+            "default": 0.6
+          },
+          "min_circle_angle_deg": {
+            "type": "number",
+            "description": "Min hole-axis angle for teardrop scan (deg).",
+            "default": 40
+          },
+          "min_hole_diameter_mm": {
+            "type": "number",
+            "description": "Min hole diameter for teardrop scan (mm).",
+            "default": 1.5
+          },
+          "layer_height_mm": {
+            "type": "number",
+            "description": "Layer height for crisscross bridge (mm).",
+            "default": 0.2
+          },
+          "bridge_angle_offset_deg": {
+            "type": "number",
+            "description": "Crisscross bridge angle offset (deg).",
+            "default": 0
+          },
+          "joint_type": {
+            "type": "string",
+            "description": "Joinery type.",
+            "default": "tab_and_slot",
+            "enum": [
+              "tab_and_slot",
+              "finger_joint",
+              "through_dado",
+              "blind_dado",
+              "rabbet",
+              "dado_tab_combo"
+            ]
+          },
+          "tab_count": {
+            "type": "integer",
+            "description": "Tabs/fingers per joint.",
+            "default": 3
+          },
+          "tab_width": {
+            "type": "number",
+            "description": "Nominal tab width."
+          },
+          "tool_bit_diameter": {
+            "type": "number",
+            "description": "CNC bit diameter for dogbones."
+          },
+          "clearance": {
+            "type": "number",
+            "description": "Signed fit clearance."
+          },
+          "enable_dogbones": {
+            "type": "boolean",
+            "description": "Enable CNC dogbone reliefs.",
+            "default": true
+          },
+          "relief_type": {
+            "type": "string",
+            "description": "Corner relief style.",
+            "default": "diagonal_dogbone",
+            "enum": [
+              "diagonal_dogbone",
+              "t_bone",
+              "none"
+            ]
+          },
+          "enable_keying": {
+            "type": "boolean",
+            "description": "Enable directional keying.",
+            "default": true
+          },
+          "key_delta": {
+            "type": "number",
+            "description": "Directional key offset."
+          },
+          "use_macro_feature": {
+            "type": "boolean",
+            "description": "Try MacroFeature via GetAddInObject before native fallback.",
+            "default": true
+          },
+          "units": {
+            "type": "string",
+            "description": "Units: mm, in, or m."
+          },
+          "output_folder": {
+            "type": "string",
+            "description": "DXF output folder."
+          },
+          "mode": {
+            "type": "integer",
+            "description": "ExportFacesToDXF mode (1=Smart, 3=Per Face).",
+            "default": 1
+          },
+          "overcut": {
+            "type": "string",
+            "description": "Pocket overcut (e.g. '0.25in').",
+            "default": "0.25in"
+          }
+        },
+        "required": [
+          "tool"
+        ]
+      }
+    },
+    {
+      "name": "sw_search_and_download_mcmaster",
+      "description": "Search McMaster-Carr fasteners or download genuine .SLDPRT files via the McMaster Add-in and create 'Fastener_Axis'.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mcmaster_pn": {
+            "type": "string",
+            "description": "McMaster part number (e.g. 93625A100)."
+          },
+          "mcmaster_pns": {
+            "type": "array",
+            "description": "Batch list of McMaster part numbers.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "specs": {
+            "type": "array",
+            "description": "Batch [{mcmaster_pn, expected_length_mm, expected_kind}].",
+            "items": {
+              "type": "object"
+            }
+          },
+          "expected_length_mm": {
+            "type": "number",
+            "description": "Expected shank length (mm) for verification."
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query (e.g. 'M6x20mm SHCS')."
+          },
+          "material": {
+            "type": "string",
+            "description": "Fastener material.",
+            "default": "18-8 Stainless Steel"
+          },
+          "nut_style": {
+            "type": "string",
+            "description": "Nut style filter.",
+            "enum": [
+              "nylock",
+              "hex_nut",
+              "jam_nut"
+            ]
+          },
+          "library_dir": {
+            "type": "string",
+            "description": "Target folder for .SLDPRT files (default: <assy_dir>/Hardware)."
+          },
+          "download_if_missing": {
+            "type": "boolean",
+            "description": "Download via McMaster Add-in if not cached.",
+            "default": true
+          },
+          "prepare_fastener_axis": {
+            "type": "boolean",
+            "description": "Open .SLDPRT and ensure 'Fastener_Axis' exists.",
+            "default": true
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Assembly title/path."
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_install_fastener_stack",
+      "description": "Install fastener stacks (bolt + washers + nuts) or individual McMaster hardware items/placements into an assembly, mate Concentric+Coincident, and group into 'McMaster Hardware'.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stacks": {
+            "type": "array",
+            "description": "Joint stack specs [{label, hole_component, holes:[[x,y,z],...], axis:[ax,ay,az], head_face_component, nut_face_component, bolt_pn, head_washer_pn, nut_washer_pn, nut_pn, jam_nut_pn, clock_angle_deg, lock_rotation}].",
+            "items": {
+              "type": "object"
+            }
+          },
+          "mcmaster_pn": {
+            "type": "string",
+            "description": "Single SKU mode: McMaster part number."
+          },
+          "description": {
+            "type": "string",
+            "description": "Short description for BOM/search.",
+            "default": "Fastener"
+          },
+          "part_path": {
+            "type": "string",
+            "description": "Explicit path to McMaster .SLDPRT."
+          },
+          "hole_face_or_edge_tokens": {
+            "type": "array",
+            "description": "Target hole face/edge tokens.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "placements": {
+            "type": "array",
+            "description": "3D poses/mate targets [{position:[x,y,z], axis:[ax,ay,az], clock_angle_deg, hole_token, bearing_face_token, flip_mate, lock_rotation}].",
+            "items": {
+              "type": "object"
+            }
+          },
+          "items": {
+            "type": "array",
+            "description": "Batch hardware items [{mcmaster_pn, description, part_path, placements, hole_face_or_edge_tokens, create_mates, folder_name}].",
+            "items": {
+              "type": "object"
+            }
+          },
+          "units": {
+            "type": "string",
+            "description": "Units: mm or in."
+          },
+          "library_dir": {
+            "type": "string",
+            "description": "Hardware library folder."
+          },
+          "download_if_missing": {
+            "type": "boolean",
+            "description": "Download missing McMaster .SLDPRT via Add-in.",
+            "default": true
+          },
+          "folder_name": {
+            "type": "string",
+            "description": "FeatureManager folder name.",
+            "default": "McMaster Hardware"
+          },
+          "create_mates": {
+            "type": "boolean",
+            "description": "Create Concentric + Coincident mates.",
+            "default": true
+          },
+          "lock_rotation_or_clock_flat": {
+            "type": "boolean",
+            "description": "Lock Concentric rotation.",
+            "default": false
+          },
+          "allow_placeholder_generation": {
+            "type": "boolean",
+            "description": "Allow placeholder geometry if download unavailable.",
+            "default": false
+          },
+          "nominal_diameter_mm": {
+            "type": "number",
+            "description": "Placeholder diameter (mm).",
+            "default": 5
+          },
+          "nominal_length_mm": {
+            "type": "number",
+            "description": "Placeholder length (mm).",
+            "default": 10
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Assembly title/path."
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_extract_mcmaster_and_shop_bom",
+      "description": "Extract BOM listing McMaster SKUs, quantities, custom properties, and body dimensions.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target_doc": {
+            "type": "string",
+            "description": "Document title/path."
+          },
+          "units": {
+            "type": "string",
+            "description": "Units: in or mm."
+          },
+          "custom_property_names": {
+            "type": "array",
+            "description": "Custom property names to extract.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "include_excluded_from_bom": {
+            "type": "boolean",
+            "description": "Include ExcludeFromBOM=true items.",
+            "default": false
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_create_exploded_assembly_view",
+      "description": "Create/update an exploded assembly view with directional/compound steps, 3D explode lines, and 2D overlap checks.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "configuration": {
+            "type": "string",
+            "description": "Target configuration name."
+          },
+          "create_configuration_if_missing": {
+            "type": "boolean",
+            "description": "Create configuration if missing.",
+            "default": true
+          },
+          "explode_view_name": {
+            "type": "string",
+            "description": "Exploded view feature name."
+          },
+          "clear_existing_steps": {
+            "type": "boolean",
+            "description": "Clear existing explode steps before adding.",
+            "default": true
+          },
+          "auto_explode": {
+            "type": "boolean",
+            "description": "Run AutoExplode on <=20-component assemblies when no steps given.",
+            "default": false
+          },
+          "show_exploded": {
+            "type": "boolean",
+            "description": "Display assembly in exploded state.",
+            "default": true
+          },
+          "steps": {
+            "type": "array",
+            "description": "Steps [{component_name, component_names, distance, direction_index, axis, reverse, vector, motions, units}].",
+            "items": {
+              "type": "object"
+            }
+          },
+          "create_explode_lines": {
+            "type": "boolean",
+            "description": "Auto-generate 3D explode-line trajectories.",
+            "default": true
+          },
+          "explode_lines": {
+            "type": "array",
+            "description": "Explicit 3D explode lines [{from, to, waypoints, units}].",
+            "items": {
+              "type": "object"
+            }
+          },
+          "check_projected_overlap": {
+            "type": "boolean",
+            "description": "Check 2D projected bounding-box overlaps.",
+            "default": true
+          },
+          "projection_view": {
+            "type": "string",
+            "description": "Camera view for overlap check.",
+            "default": "*Isometric"
+          },
+          "projection_views": {
+            "type": "array",
+            "description": "Multiple camera views for overlap check.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "overlap_threshold_fraction": {
+            "type": "number",
+            "description": "Min overlap fraction (0..1) to flag.",
+            "default": 0.15
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Assembly title/path."
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_create_fabrication_drawing",
+      "description": "Generate a single- or multi-sheet .SLDDRW drawing / assembly guide with BOM, balloons, title block, and PDF export.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_model_path": {
+            "type": "string",
+            "description": "Source .SLDPRT or .SLDASM path."
+          },
+          "mode": {
+            "type": "string",
+            "description": "Drawing mode.",
+            "default": "workshop_sheet",
+            "enum": [
+              "workshop_sheet",
+              "assembly_guide",
+              "sendcutsend_vendor",
+              "machine_shop_vendor"
+            ]
+          },
+          "sheet_size": {
+            "type": "string",
+            "description": "Paper size.",
+            "default": "tabloid_11x17",
+            "enum": [
+              "letter_8_5x11",
+              "letter_portrait",
+              "tabloid_11x17",
+              "c_landscape",
+              "d_landscape"
+            ]
+          },
+          "sheet_format_path": {
+            "type": "string",
+            "description": "Explicit .slddrt sheet format path."
+          },
+          "configuration": {
+            "type": "string",
+            "description": "Default model configuration for Sheet 1."
+          },
+          "display_mode": {
+            "type": "string",
+            "description": "Default view display mode.",
+            "default": "shaded_with_edges",
+            "enum": [
+              "shaded_with_edges",
+              "shaded",
+              "hlr",
+              "hlg",
+              "wireframe"
+            ]
+          },
+          "include_exploded_view": {
+            "type": "boolean",
+            "description": "Add exploded isometric view if assembly.",
+            "default": true
+          },
+          "include_flat_pattern": {
+            "type": "boolean",
+            "description": "Add flat pattern view if sheet metal.",
+            "default": false
+          },
+          "sheets": {
+            "type": "array",
+            "description": "Multi-sheet specs [{name, title, configuration, exploded, display_mode, views, bom, notes, note_specs, title_block}].",
+            "items": {
+              "type": "object"
+            }
+          },
+          "bom": {
+            "type": "object",
+            "description": "Declarative BOM table spec for Sheet 1."
+          },
+          "only_balloon_components": {
+            "type": "array",
+            "description": "Components to balloon on default sheet.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "exclude_balloon_components": {
+            "type": "array",
+            "description": "Components to exclude from ballooning.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "title_block": {
+            "type": "object",
+            "description": "Title-block fields {dwg_no, title, rev, material, finish, company, units_note, shop_note, ...}."
+          },
+          "save_drw_path": {
+            "type": "string",
+            "description": "Output .SLDDRW path."
+          },
+          "export_pdf": {
+            "type": "boolean",
+            "description": "Export multi-sheet .PDF.",
+            "default": true
+          },
+          "export_pdf_path": {
+            "type": "string",
+            "description": "Output .PDF path."
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_add_drawing_callouts_and_bom",
+      "description": "Add notes, BOM tables (with canonical sorting & view linking), selective balloons, title-block cleanup, or sheet format reload to a drawing and export PDF.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sheet_name": {
+            "type": "string",
+            "description": "Sheet name to activate."
+          },
+          "reload_sheet_format": {
+            "type": "boolean",
+            "description": "Force-refresh template notes via sheet format reload.",
+            "default": false
+          },
+          "sheet_format_path": {
+            "type": "string",
+            "description": "Explicit .slddrt sheet format path."
+          },
+          "shop_notes": {
+            "type": "array",
+            "description": "Text notes to place on sheet.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "note_specs": {
+            "type": "array",
+            "description": "Positioned notes [{text, x, y, units, font_height_mm, bold}].",
+            "items": {
+              "type": "object"
+            }
+          },
+          "bom": {
+            "type": "object",
+            "description": "BOM table spec {view_name, configuration, bom_type, anchor_type, position, table_template_path, columns, font_height_mm, row_height_mm, header_row_height_mm, max_height_mm, sort_canonical, link_all_views, link_views}."
+          },
+          "view_name": {
+            "type": "string",
+            "description": "BOM anchor view name (when passing top-level BOM args)."
+          },
+          "configuration": {
+            "type": "string",
+            "description": "BOM model configuration (when passing top-level BOM args)."
+          },
+          "bom_type": {
+            "type": "string",
+            "description": "BOM type (when passing top-level BOM args).",
+            "default": "top_level_only",
+            "enum": [
+              "top_level_only",
+              "parts_only",
+              "indented"
+            ]
+          },
+          "anchor_type": {
+            "type": "string",
+            "description": "BOM anchor corner.",
+            "default": "top_right",
+            "enum": [
+              "top_right",
+              "top_left",
+              "bottom_right",
+              "bottom_left"
+            ]
+          },
+          "position": {
+            "type": "array",
+            "description": "BOM [x,y] placement.",
+            "items": {
+              "type": "number"
+            }
+          },
+          "columns": {
+            "type": "array",
+            "description": "BOM column specs.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "max_height_mm": {
+            "type": "number",
+            "description": "Max BOM height (mm) for auto-compaction.",
+            "default": 0
+          },
+          "sort_canonical": {
+            "type": "boolean",
+            "description": "Sort BOM rows canonically.",
+            "default": true
+          },
+          "link_all_views": {
+            "type": "boolean",
+            "description": "Link all drawing views to BOM.",
+            "default": true
+          },
+          "balloon_views": {
+            "type": "array",
+            "description": "Balloon specs [{view_name, only_balloon_components, exclude_balloon_components, layout, rail_offset_mm, min_spacing_mm, insert_magnetic_line}].",
+            "items": {
+              "type": "object"
+            }
+          },
+          "title_block": {
+            "type": "object",
+            "description": "Title-block fields {dwg_no, title, rev, material, finish, company, units_note, shop_note, ...}."
+          },
+          "insert_bend_table": {
+            "type": "boolean",
+            "description": "Insert bend table on flat-pattern view.",
+            "default": false
+          },
+          "export_pdf": {
+            "type": "boolean",
+            "description": "Export/update drawing .PDF.",
+            "default": true
+          },
+          "export_pdf_path": {
+            "type": "string",
+            "description": "Output .PDF path."
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Drawing title/path."
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_create_scs_sheet_metal_base",
+      "description": "Create SendCutSend sheet metal base flange with catalog thickness, bend radius, and K-factor.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sketch_name": {
+            "type": "string",
+            "description": "Profile sketch name."
+          },
+          "material": {
+            "type": "string",
+            "description": "Material key.",
+            "default": "5052_aluminum",
+            "enum": [
+              "5052_aluminum",
+              "6061_aluminum",
+              "mild_steel_1008",
+              "304_stainless",
+              "c260_brass",
+              "c110_copper"
+            ]
+          },
+          "thickness_in": {
+            "type": "number",
+            "description": "Gauge thickness (in).",
+            "default": 0.063
+          },
+          "confirm_vendor_cost": {
+            "type": "boolean",
+            "description": "Confirm Tier 3 vendor gate.",
+            "default": true
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Document title/path."
+          }
+        },
+        "required": [
+          "sketch_name",
+          "material",
+          "thickness_in"
+        ]
+      }
+    },
+    {
+      "name": "sw_add_scs_edge_flange",
+      "description": "Add SendCutSend edge flange and validate minimum flange length.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "edge_tokens": {
+            "type": "array",
+            "description": "Bend edge tokens.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "length_in": {
+            "type": "number",
+            "description": "Flange length (in)."
+          },
+          "angle_deg": {
+            "type": "number",
+            "description": "Bend angle (deg).",
+            "default": 90
+          },
+          "material": {
+            "type": "string",
+            "description": "Material key.",
+            "default": "5052_aluminum"
+          },
+          "thickness_in": {
+            "type": "number",
+            "description": "Thickness (in).",
+            "default": 0.063
+          },
+          "flip": {
+            "type": "boolean",
+            "description": "Flip bend.",
+            "default": false
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Document title/path."
+          }
+        },
+        "required": [
+          "edge_tokens",
+          "length_in"
+        ]
+      }
+    },
+    {
+      "name": "sw_add_scs_tab_and_slot",
+      "description": "Cut SendCutSend tab-and-slot with slip-fit clearance and corner relief.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "face_token": {
+            "type": "string",
+            "description": "Target face token."
+          },
+          "center_xyz_in": {
+            "type": "array",
+            "description": "Center [x,y,z] (in).",
+            "items": {
+              "type": "number"
+            }
+          },
+          "tab_width_in": {
+            "type": "number",
+            "description": "Tab width (in).",
+            "default": 0.5
+          },
+          "mating_thickness_in": {
+            "type": "number",
+            "description": "Mating thickness (in).",
+            "default": 0.063
+          },
+          "slot_clearance_in": {
+            "type": "number",
+            "description": "Slip clearance (in).",
+            "default": 0.01
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Document title/path."
+          }
+        },
+        "required": [
+          "face_token",
+          "center_xyz_in"
+        ]
+      }
+    },
+    {
+      "name": "sw_export_scs_flat_pattern_dxf",
+      "description": "Export 1:1 flat-pattern DXF for SendCutSend.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "output_dxf_path": {
+            "type": "string",
+            "description": "Output .dxf path."
+          },
+          "include_bend_lines": {
+            "type": "boolean",
+            "description": "Include bend lines.",
+            "default": true
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Document title/path."
+          }
+        },
+        "required": [
+          "output_dxf_path"
+        ]
+      }
+    },
+    {
+      "name": "sw_organize_feature_tree",
+      "description": "Rename features/sketches semantically, reorder cosmetic features, fully define (-) sketches, group folders, and verify mass equivalence.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rename_semantically": {
+            "type": "boolean",
+            "description": "Rename features semantically.",
+            "default": true
+          },
+          "reorder_dag": {
+            "type": "boolean",
+            "description": "Move cosmetic fillets/chamfers late.",
+            "default": true
+          },
+          "fix_underdefined_sketches": {
+            "type": "boolean",
+            "description": "Fully define (-) sketches.",
+            "default": true
+          },
+          "group_folders": {
+            "type": "boolean",
+            "description": "Group features into folders.",
+            "default": false
+          },
+          "verify_mass_equivalence": {
+            "type": "boolean",
+            "description": "Rollback on >0.001% mass drift.",
+            "default": true
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Document title/path."
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_refactor_to_shared_equations",
+      "description": "Scan dimensions for shop stock thicknesses/clearances, write equations.txt, and link equations.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "equations_txt_path": {
+            "type": "string",
+            "description": "Path for equations.txt."
+          },
+          "include_wood_ply_defaults": {
+            "type": "boolean",
+            "description": "Include plywood/glue globals.",
+            "default": true
+          },
+          "include_3dp_defaults": {
+            "type": "boolean",
+            "description": "Include 3DP nozzle/slip globals.",
+            "default": false
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Document title/path."
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_split_multibody_to_assembly",
+      "description": "Split a multibody SLDPRT into part SLDPRTs and a mated SLDASM.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "output_dir": {
+            "type": "string",
+            "description": "Output directory."
+          },
+          "assembly_name": {
+            "type": "string",
+            "description": "Assembly name (no .SLDASM).",
+            "default": "Split_Assembly"
+          },
+          "dependency_strategy": {
+            "type": "string",
+            "description": "Dependency mode.",
+            "default": "master_derived",
+            "enum": [
+              "master_derived",
+              "independent_shared_equations_mated"
+            ]
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Multibody part title/path."
+          }
+        },
+        "required": [
+          "output_dir"
+        ]
+      }
+    },
+    {
+      "name": "sw_manage_assembly_components",
+      "description": "Manage assembly components, BOM/properties, poses, mates, and batched/spacer-swap operations in one rebuild.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "Operation.",
+            "default": "transform",
+            "enum": [
+              "insert",
+              "replace",
+              "delete",
+              "delete_mates",
+              "transform",
+              "mate",
+              "fix",
+              "float",
+              "move_to_folder",
+              "configure_bom_and_properties",
+              "batch",
+              "pose_and_mate_batch",
+              "swap_fastener_and_insert_spacer"
+            ]
+          },
+          "component_names": {
+            "type": "array",
+            "description": "Target component names/paths ('@top:' or '/' for top-level).",
+            "items": {
+              "type": "string"
+            }
+          },
+          "exclude_from_bom": {
+            "type": "boolean",
+            "description": "Set ExcludeFromBOM flag."
+          },
+          "exclude_from_bom_components": {
+            "type": "array",
+            "description": "Components to mark ExcludeFromBOM=true.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "include_in_bom_components": {
+            "type": "array",
+            "description": "Components to mark ExcludeFromBOM=false.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "component_properties": {
+            "type": "array",
+            "description": "Batch props/BOM: [{component_name, component_names, part_path, exclude_from_bom, configuration_specific, save_part, properties:{...}}].",
+            "items": {
+              "type": "object"
+            }
+          },
+          "mate_names": {
+            "type": "array",
+            "description": "Mate names for delete_mates.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "mate_type_filter": {
+            "type": "string",
+            "description": "Mate type filter for delete_mates."
+          },
+          "top_level_only": {
+            "type": "boolean",
+            "description": "Match top-level entities for delete_mates.",
+            "default": true
+          },
+          "operations": {
+            "type": "array",
+            "description": "Sub-operations [{action, ...}] for action='batch'.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "pose_and_mate_items": {
+            "type": "array",
+            "description": "Items for pose_and_mate_batch: [{component_name, release_mates, mate_type_filter, unfix, position, ex, ey, ez, axis, local_axis, mate_to_principal_planes, target_ref_component, mate_specs, fix, exclude_from_bom}].",
+            "items": {
+              "type": "object"
+            }
+          },
+          "swap_spec": {
+            "type": "object",
+            "description": "Spec for swap_fastener_and_insert_spacer: {delete_components, release_coincident_components, spacer_part_path, spacer_placements, spacer_mate_specs, spacer_folder_name, remate_specs, new_fastener_part_path, ensure_fastener_axis, new_fastener_placements, new_fastener_mate_specs, hardware_folder_name}."
+          },
+          "part_path": {
+            "type": "string",
+            "description": ".SLDPRT path for insert/replace."
+          },
+          "placements": {
+            "type": "array",
+            "description": "Poses: [{component_name, position:[x,y,z], axis:[ax,ay,az], local_axis, ex, ey, ez, local_bearing_offset_mm, clock_angle_deg}].",
+            "items": {
+              "type": "object"
+            }
+          },
+          "mate_specs": {
+            "type": "array",
+            "description": "Mates: [{entity_a, entity_b, entity_a_spec, entity_b_spec, component_name, target_ref_component, mate_type, alignment, flip, distance, angle_deg, lock_rotation}].",
+            "items": {
+              "type": "object"
+            }
+          },
+          "folder_name": {
+            "type": "string",
+            "description": "FeatureManager folder name.",
+            "default": "McMaster Hardware"
+          },
+          "ensure_fastener_axis": {
+            "type": "boolean",
+            "description": "Ensure Fastener_Axis on part_path.",
+            "default": false
+          },
+          "replace_all_instances": {
+            "type": "boolean",
+            "description": "Replace all instances.",
+            "default": false
+          },
+          "check_mate_health": {
+            "type": "boolean",
+            "description": "Include mate_health summary.",
+            "default": true
+          },
+          "units": {
+            "type": "string",
+            "description": "Units: mm or in."
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Assembly title/path."
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "sw_audit_assembly_mates",
+      "description": "Audit assembly/subassembly mate health for red/yellow mates, dangling entities, and rebuild errors.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "include_subassemblies": {
+            "type": "boolean",
+            "description": "Audit loaded subassemblies.",
+            "default": true
+          },
+          "include_feature_errors": {
+            "type": "boolean",
+            "description": "Include non-mate feature/sketch errors.",
+            "default": true
+          },
+          "include_suppressed": {
+            "type": "boolean",
+            "description": "Include suppressed mates with errors.",
+            "default": false
+          },
+          "rebuild_first": {
+            "type": "boolean",
+            "description": "Rebuild before auditing.",
+            "default": false
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Assembly title/path."
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_audit_dfm",
+      "description": "Audit geometry against shop_profile.json & sendcutsend_catalog.json for 3D printing, CNC carving, SendCutSend sheet metal, or woodworking.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "process": {
+            "type": "string",
+            "description": "Manufacturing process.",
+            "default": "3d_printing",
+            "enum": [
+              "3d_printing",
+              "cnc_carving",
+              "sheet_metal_sendcutsend",
+              "woodworking"
+            ]
+          },
+          "material": {
+            "type": "string",
+            "description": "Material key."
+          },
+          "thickness_in": {
+            "type": "number",
+            "description": "Sheet thickness (in)."
+          },
+          "build_direction": {
+            "type": "array",
+            "description": "Print bed normal [x,y,z].",
+            "items": {
+              "type": "number"
+            }
+          },
+          "min_web_thickness_mm": {
+            "type": "number",
+            "description": "Min web thickness (mm).",
+            "default": 1.2
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Document title/path."
+          }
+        },
+        "required": [
+          "process"
+        ]
+      }
+    },
+    {
+      "name": "sw_generate_cutlist_and_templates",
+      "description": "Generate kerf-aware cutlist, router guide-bushing offsets, and clamp-staged glue-up plan.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kerf_in": {
+            "type": "number",
+            "description": "Blade kerf (in).",
+            "default": 0.125
+          },
+          "router_bushing_od_in": {
+            "type": "number",
+            "description": "Bushing OD (in).",
+            "default": 0.375
+          },
+          "router_bit_dia_in": {
+            "type": "number",
+            "description": "Bit diameter (in).",
+            "default": 0.25
+          },
+          "output_dir": {
+            "type": "string",
+            "description": "Output directory for cutlist_and_plan.md."
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Document title/path."
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_query_assembly_transforms",
+      "description": "Query 4x4 transforms, world AABBs, constraint status, and mate counts for assembly components, and convert points/vectors between frames.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target_doc": {
+            "type": "string",
+            "description": "Assembly title/path."
+          },
+          "component_paths": {
+            "type": "array",
+            "description": "Component names/slash paths (omit for all top-level).",
+            "items": {
+              "type": "string"
+            }
+          },
+          "points": {
+            "type": "array",
+            "description": "Points [[x,y,z], ...] to transform.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "vectors": {
+            "type": "array",
+            "description": "Vectors [[vx,vy,vz], ...] to rotate.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "from_frame": {
+            "type": "string",
+            "description": "Source frame ('world' or component path).",
+            "default": "world"
+          },
+          "to_frame": {
+            "type": "string",
+            "description": "Target frame ('world' or component path).",
+            "default": "world"
+          },
+          "units": {
+            "type": "string",
+            "description": "Units: mm, in, or m."
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_route_cable_or_loom",
+      "description": "Create solid/hollow cable or loom sweeps (or batch via 'routes') from waypoints or u_loop_spec, validating bend radius and clearances.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target_doc": {
+            "type": "string",
+            "description": "Part or assembly title/path."
+          },
+          "target_component": {
+            "type": "string",
+            "description": "Target component path."
+          },
+          "create_part_path": {
+            "type": "string",
+            "description": "New .SLDPRT path to create."
+          },
+          "insert_into_assembly": {
+            "type": "boolean",
+            "description": "Insert and mate new part into assembly.",
+            "default": true
+          },
+          "waypoints": {
+            "type": "array",
+            "description": "3D waypoints [[x,y,z], ...].",
+            "items": {
+              "type": "object"
+            }
+          },
+          "waypoint_frame": {
+            "type": "string",
+            "description": "Frame for waypoints/u_loop_spec.",
+            "default": "assembly",
+            "enum": [
+              "assembly",
+              "local"
+            ]
+          },
+          "u_loop_spec": {
+            "type": "object",
+            "description": "U-loop spec: {plane_axis ('X'|'Y'|'Z'), x_pos, z_front, z_rear, bend_radius, y_bottom, y_front_top, y_rear_top}."
+          },
+          "outer_diameter_mm": {
+            "type": "number",
+            "description": "Outer diameter (mm)."
+          },
+          "wall_thickness_mm": {
+            "type": "number",
+            "description": "Hollow wall thickness (mm; 0=solid).",
+            "default": 0
+          },
+          "min_bend_radius_mm": {
+            "type": "number",
+            "description": "Min bend radius (mm; 0=3*D).",
+            "default": 0
+          },
+          "enforce_min_bend_radius": {
+            "type": "boolean",
+            "description": "Fail on min bend radius violation.",
+            "default": false
+          },
+          "clearance_check_components": {
+            "type": "array",
+            "description": "Components for clearance/interference check.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "feature_name": {
+            "type": "string",
+            "description": "Sweep feature name.",
+            "default": "Cable_Route_Sweep"
+          },
+          "routes": {
+            "type": "array",
+            "description": "Batch route spec dicts.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "units": {
+            "type": "string",
+            "description": "Units: mm or in.",
+            "default": "mm"
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_verify_motion_stroke",
+      "description": "Verify multi-stop linear/rotary motion travel, rail/switch checks, and subset interference, then restore resting pose.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target_doc": {
+            "type": "string",
+            "description": "Assembly title/path."
+          },
+          "moving_component": {
+            "type": "string",
+            "description": "Moving component name/path."
+          },
+          "drive_mode": {
+            "type": "string",
+            "description": "Drive type.",
+            "default": "distance",
+            "enum": [
+              "distance",
+              "angle"
+            ]
+          },
+          "drive_entity_a": {
+            "type": "string",
+            "description": "Fixed plane/face selector."
+          },
+          "drive_entity_b": {
+            "type": "string",
+            "description": "Moving plane/face selector."
+          },
+          "existing_drive_mate": {
+            "type": "string",
+            "description": "Existing Distance/Angle mate to drive."
+          },
+          "flip_drive_dimension": {
+            "type": "boolean",
+            "description": "Flip drive direction.",
+            "default": false
+          },
+          "alignment": {
+            "type": "string",
+            "description": "Temporary mate alignment.",
+            "default": "closest",
+            "enum": [
+              "closest",
+              "aligned",
+              "anti_aligned"
+            ]
+          },
+          "suppress_mates": {
+            "type": "array",
+            "description": "Mates to suppress during sweep.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "suppress_components": {
+            "type": "array",
+            "description": "Components to suppress during sweep.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "stops": {
+            "type": "array",
+            "description": "Stops: [{label, value}].",
+            "items": {
+              "type": "object"
+            }
+          },
+          "rail_checks": {
+            "type": "array",
+            "description": "Rail checks: [{rail_component, bearing_components:[], axis:[ax,ay,az]}].",
+            "items": {
+              "type": "object"
+            }
+          },
+          "limit_switch_checks": {
+            "type": "array",
+            "description": "Switch checks: [{switch_component, striker_component, actuation_axis:[ax,ay,az], min_housing_clearance_mm}].",
+            "items": {
+              "type": "object"
+            }
+          },
+          "clearance_check_components": {
+            "type": "array",
+            "description": "Component subset for interference check.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "ignore_pairs": {
+            "type": "array",
+            "description": "Pairs [{component_a, component_b}] to ignore.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "units": {
+            "type": "string",
+            "description": "Units: mm or in."
+          }
+        },
+        "required": [
+          "moving_component",
+          "stops"
+        ]
+      }
+    },
+    {
+      "name": "sw_execute_csharp",
+      "description": "Compile (Roslyn C#, cached) and run C# against live SOLIDWORKS COM (swApp, swModel, swPart, swAssy, swDraw, log) + SwHelper.* with auto UI suppression, Undo, and final EditRebuild3(). Call sw_inspect_helpers for SwHelper signatures.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "code_body": {
+            "type": "string",
+            "description": "C# method body returning object. Globals: swApp, swModel, swPart, swAssy, swDraw, log. SwHelper domains: DocUi, Select, Sketch, Feature, Assembly (inspect via sw_inspect_helpers)."
+          },
+          "undo_name": {
+            "type": "string",
+            "description": "Undo label.",
+            "default": "MCP Dynamic C#"
+          },
+          "rollback_on_error": {
+            "type": "boolean",
+            "description": "Undo edits on exception.",
+            "default": true
+          },
+          "use_undo_transaction": {
+            "type": "boolean",
+            "description": "Wrap in Undo transaction.",
+            "default": true
+          },
+          "suppress_ui": {
+            "type": "boolean",
+            "description": "Suppress viewport/tree updates and run EditRebuild3() once in finally.",
+            "default": true
+          },
+          "additional_usings": {
+            "type": "array",
+            "description": "Extra C# namespaces.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "compile_only": {
+            "type": "boolean",
+            "description": "Compile-check only without SOLIDWORKS.",
+            "default": false
+          },
+          "allow_disconnected": {
+            "type": "boolean",
+            "description": "Run even when SOLIDWORKS is closed.",
+            "default": false
+          },
+          "target_doc": {
+            "type": "string",
+            "description": "Target document title/path."
+          },
+          "save_after": {
+            "type": "boolean",
+            "description": "Save document after edit.",
+            "default": false
+          },
+          "capture_quad": {
+            "type": "boolean",
+            "description": "Attach multi-view viewport PNG after edit.",
+            "default": false
+          },
+          "return_summary": {
+            "type": "boolean",
+            "description": "Include compact {bodies, features, rebuild_errors, bbox} summary.",
+            "default": false
+          }
+        },
+        "required": [
+          "code_body"
+        ]
+      }
+    },
+    {
+      "name": "sw_inspect_helpers",
+      "description": "Inspect available SwHelper and SwSketchScope C# helper signatures and XML unit docs before writing sw_execute_csharp.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Helper domain to inspect (use 'all_names' for compact index, or a specific domain for full signatures).",
+            "default": "all_names",
+            "enum": [
+              "all_names",
+              "DocUi",
+              "Select",
+              "Sketch",
+              "Feature",
+              "Assembly"
+            ]
+          },
+          "filter": {
+            "type": "string",
+            "description": "Optional case-insensitive substring filter on method name or summary."
+          }
+        }
+      }
+    }
+  ]
+}

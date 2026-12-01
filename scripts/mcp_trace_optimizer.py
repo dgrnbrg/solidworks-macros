@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-mcp_trace_optimizer.py (v2.2)
+mcp_trace_optimizer.py (v3.0)
 Antigravity JSONL trace profiler, tools/list cross-checker, baseline-vs-live
 schema token comparator, Eager/Lazy progressive disclosure analyzer, and C#
 execution auditor for SolidWorks MCP servers.
@@ -121,6 +121,10 @@ BUILTIN_ANTIGRAVITY_TOOLS = (
         "generate_image", "task_boundary", "notify_user", "spawn_subagent",
         "define_subagent", "invoke_subagent", "delegate_to_agent",
         "read_resource", "list_resources", "swarm", "swarm_wait",
+        "post_message", "read_board", "send_message", "exit_plan_mode",
+        "enter_plan_mode", "update_focus", "update_steps", "ask_question",
+        "run_workflow", "manage_task", "manage_subagents", "schedule",
+        "search_marketplace", "list_plugin_accounts",
     }
 )
 
@@ -807,7 +811,7 @@ def server_matches(explicit_server: str | None, server_aliases: set[str]) -> boo
 
 _TRUNC_TOOL_RE = re.compile(r'"(?:ToolName|tool_name|tool)"\s*:\s*"([^"]+)"', re.I)
 _TRUNC_SRV_RE = re.compile(r'"(?:ServerName|server_name|server)"\s*:\s*"([^"]+)"', re.I)
-_TRUNC_CODE_RE = re.compile(r'"(?:code|script|csharp|cs)"\s*:\s*"((?:\\.|[^"\\])*)"?', re.I)
+_TRUNC_CODE_RE = re.compile(r'"(?:code_body|code|script|csharp|cs)"\s*:\s*"((?:\\.|[^"\\])*)"?', re.I)
 
 
 def resolve_mcp_invocation(
@@ -1020,6 +1024,29 @@ _RAW_SW_API_HINTS = {
 }
 
 
+_SW_HELPER_CALLS = {
+    "Select", "SelectRay", "SelectRayMm", "ClearSelection", "SketchOn",
+    "LineMm", "LineIn", "LineM", "PolylineMm", "RectCenterMm", "RectCornerMm",
+    "CircleMm", "Arc3PtMm", "SlotMm", "Dim", "MakeOffsetPlane",
+    "MakeOffsetPlaneMm", "MakeOffsetPlaneIn", "ExtrudeBossM", "ExtrudeBossMm",
+    "ExtrudeBossIn", "ExtrudeCutM", "ExtrudeCutMm", "ExtrudeCutIn",
+    "FilletMm", "FilletIn", "ChamferMm", "ChamferIn", "SetParam", "SetParamMm",
+    "SetParamIn", "GetParam", "GetParamMm", "Rebuild", "SuppressUiUpdates",
+    "InsertSketchSafe", "DeleteSelectionSafe", "CreateCornerRectangleSafe",
+    "CreateCenterRectangleSafe", "CreateSlot2D", "ProjectModelToSketch2D",
+    "ProjectModelMmToSketch2D", "FindPlanarFace", "FindPartPlanarFace",
+    "FindCylindricalFace", "MakeTransform", "MateEntities",
+    "MateByPrincipalPlanes", "BatchDeleteFeatures", "BatchDeleteComponents",
+    "BatchDeleteMates", "BatchDeleteMatesForComponents", "HideSketches",
+    "SaveSilent", "FullyDefineActiveSketch", "AddSketchDimension",
+    "UpsertDimensionEquation", "EditHoleWizardLocations",
+    "BeginEditPartInAssembly", "AddInContextRelation",
+    "ConvertEntitiesInContext", "EndEditPartInAssembly",
+    "BuildSketchHealthSummary", "MoveComponentsToFolder", "TopComponents",
+    "Activate", "MinimizeCefUiNoise",
+}
+
+
 def inspect_csharp_call(
     args_dict: dict[str, Any],
     args_str: str,
@@ -1028,7 +1055,7 @@ def inspect_csharp_call(
     documented_utils: set[str],
 ) -> dict[str, Any]:
     code = ""
-    for key in ("code", "script", "csharp", "cs", "source", "snippet", "csharp_code", "code_body"):
+    for key in ("code_body", "code", "script", "csharp", "cs", "source", "snippet", "csharp_code"):
         val = get_ci(args_dict, key)
         if isinstance(val, str):
             code = val
@@ -1042,18 +1069,22 @@ def inspect_csharp_call(
 
     lines = [ln for ln in code.splitlines() if ln.strip()]
     used_doc_utils: set[str] = set()
+    swhelper_calls: Counter[str] = Counter()
     raw_sw_calls: Counter[str] = Counter()
 
     for m in _CSHARP_CALL_RE.finditer(code):
         receiver, method = m.group(1), m.group(2)
         if method in documented_utils:
             used_doc_utils.add(method)
-        if method in _RAW_SW_API_HINTS:
+        if receiver == "SwHelper" or method in _SW_HELPER_CALLS:
+            label = f"SwHelper.{method}" if receiver == "SwHelper" else method
+            swhelper_calls[label] += 1
+        elif method in _RAW_SW_API_HINTS:
             label = f"{receiver}.{method}" if receiver else method
             raw_sw_calls[label] += 1
 
     has_graphics_guard = bool(
-        re.search(r"EnableGraphicsUpdate|EnableFeatureTree|Lock\s*\(", code)
+        re.search(r"EnableGraphicsUpdate|EnableFeatureTree|Lock\s*\(|SuppressUiUpdates", code)
     )
     err_kind = None
     if is_err or _CSHARP_COMPILE_ERR_RE.search(res_text) or _SW_COM_ERR_RE.search(res_text):
@@ -1068,6 +1099,7 @@ def inspect_csharp_call(
         "code_lines": len(lines),
         "code_tokens": estimate_tokens(code),
         "used_doc_utils": used_doc_utils,
+        "swhelper_calls": swhelper_calls,
         "raw_sw_calls": raw_sw_calls,
         "has_graphics_guard": has_graphics_guard,
         "err_kind": err_kind,
@@ -1156,11 +1188,15 @@ def run_analysis(args: argparse.Namespace) -> dict[str, Any]:
         if args.brain_dir
         else default_brain_roots(extra_brains)
     )
-    cutoff_dt = (
-        datetime.now(timezone.utc) - timedelta(days=args.days)
-        if args.days and args.days > 0
-        else None
-    )
+    cutoff_dt: datetime | None = None
+    if args.days and args.days > 0:
+        cutoff_dt = datetime.now(timezone.utc) - timedelta(days=args.days)
+    if getattr(args, "since", None):
+        since_dt = parse_ts(args.since)
+        if since_dt is None:
+            raise ValueError(f"Invalid --since date '{args.since}'. Expected YYYY-MM-DD.")
+        if cutoff_dt is None or since_dt > cutoff_dt:
+            cutoff_dt = since_dt
 
     stats: dict[str, dict[str, Any]] = defaultdict(lambda: {
         "calls": 0,
@@ -1205,6 +1241,7 @@ def run_analysis(args: argparse.Namespace) -> dict[str, Any]:
         "rescued_tools": Counter(),
         "used_doc_utils": Counter(),
         "max_doc_utils_in_single_session": 0,
+        "swhelper_calls": Counter(),
         "raw_sw_calls": Counter(),
         "heavy_unguarded_calls": 0,
     }
@@ -1287,11 +1324,18 @@ def run_analysis(args: argparse.Namespace) -> dict[str, Any]:
                     continue
 
                 if raw_guard_re:
-                    tc_blob = json.dumps(t_calls)
-                    if raw_guard_re.search(tc_blob):
-                        raw_tc_mentions.append(
-                            f"step={step.get('step_index')} calls={[c.get('name') for c in t_calls if isinstance(c, dict)]}"
-                        )
+                    non_builtin_tcs = [
+                        c for c in t_calls
+                        if isinstance(c, dict)
+                        and str(c.get("name") or (c.get("function") or {}).get("name") or "").strip().lower()
+                        not in (BUILTIN_ANTIGRAVITY_TOOLS - MCP_WRAPPER_TOOLS)
+                    ]
+                    if non_builtin_tcs:
+                        tc_blob = json.dumps(non_builtin_tcs)
+                        if raw_guard_re.search(tc_blob):
+                            raw_tc_mentions.append(
+                                f"step={step.get('step_index')} calls={[c.get('name') for c in non_builtin_tcs]}"
+                            )
 
                 think_toks = estimate_tokens(step.get("thinking"))
                 per_call_think = think_toks // max(1, len(t_calls))
@@ -1441,6 +1485,7 @@ def run_analysis(args: argparse.Namespace) -> dict[str, Any]:
                         for u in cs_info["used_doc_utils"]:
                             csharp_summary["used_doc_utils"][u] += 1
                             session_csharp_utils.add(u)
+                        csharp_summary["swhelper_calls"].update(cs_info["swhelper_calls"])
                         csharp_summary["raw_sw_calls"].update(cs_info["raw_sw_calls"])
                         if cs_info["code_lines"] >= 20 and not cs_info["has_graphics_guard"]:
                             csharp_summary["heavy_unguarded_calls"] += 1
@@ -1556,6 +1601,75 @@ def run_analysis(args: argparse.Namespace) -> dict[str, Any]:
         all_thinking_samples=all_thinking_samples,
     )
 
+    baseline_comparison: dict[str, Any] | None = None
+    base_tools_path = getattr(args, "baseline_tools_json", None)
+    if base_tools_path and schema_by_tool:
+        bp = Path(base_tools_path).expanduser()
+        if bp.is_file():
+            raw_b = json.loads(bp.read_text(encoding="utf-8"))
+            b_list = raw_b.get("tools", raw_b) if isinstance(raw_b, dict) else raw_b
+            b_map = {
+                str(t["name"]): analyze_tool_schema(t, is_eager=False)
+                for t in b_list
+                if isinstance(t, dict) and t.get("name")
+            }
+            live_raw_tok = sum(v["total_tokens"] for v in schema_by_tool.values())
+            live_noise_tok = sum(v["pydantic_noise_tokens"] for v in schema_by_tool.values())
+            live_eager_tok = sum(v["total_tokens"] for v in schema_by_tool.values() if v["is_eager"])
+            base_raw_tok = sum(v["total_tokens"] for v in b_map.values())
+            base_noise_tok = sum(v["pydantic_noise_tokens"] for v in b_map.values())
+            cs_stats = stats.get(args.csharp_tool) or {}
+            cs_exec_med = median(cs_stats["exec_sec"]) if cs_stats.get("exec_sec") else None
+            cs_err_rate = (
+                (cs_stats["errors"] / cs_stats["calls"] * 100.0)
+                if cs_stats.get("calls", 0) > 0
+                else None
+            )
+            reads_per_sess = (
+                lazy_discovery_summary["schema_read_calls"] / active_mcp_sessions
+                if active_mcp_sessions > 0
+                else 0.0
+            )
+            baseline_comparison = {
+                "baseline_path": str(bp),
+                "baseline_tools": len(b_map),
+                "current_tools": len(schema_by_tool),
+                "baseline_raw_tokens": base_raw_tok,
+                "current_raw_tokens": live_raw_tok,
+                "eager_count": sum(1 for v in schema_by_tool.values() if v["is_eager"]),
+                "eager_l0_tokens_per_turn": live_eager_tok,
+                "baseline_noise_tokens": base_noise_tok,
+                "current_noise_tokens": live_noise_tok,
+                "schema_reads_per_session": round(reads_per_sess, 2),
+                "csharp_median_exec_sec": round(cs_exec_med, 2) if cs_exec_med is not None else None,
+                "csharp_error_rate_pct": round(cs_err_rate, 1) if cs_err_rate is not None else None,
+            }
+
+    next_pass_candidates: dict[str, Any] = {
+        "promote_lazy_to_eager": [],
+        "demote_eager_to_lazy": [],
+        "still_clipping": [],
+        "raw_com_to_wrap": [],
+    }
+    if active_mcp_sessions > 0:
+        for t_name, sch in sorted(schema_by_tool.items()):
+            st = stats.get(t_name)
+            calls = int(st["calls"]) if st else 0
+            sess_cnt = len(st["sessions"]) if st else 0
+            sess_ratio = sess_cnt / active_mcp_sessions
+            if not sch["is_eager"] and calls >= 5 and sess_ratio >= 0.5:
+                next_pass_candidates["promote_lazy_to_eager"].append({
+                    "tool": t_name, "calls": calls, "sessions": sess_cnt, "session_pct": round(sess_ratio * 100.0, 1)
+                })
+            if sch["is_eager"] and calls == 0:
+                next_pass_candidates["demote_eager_to_lazy"].append(t_name)
+    for t_name, st in sorted(stats.items()):
+        if st["clipped"] > 0:
+            next_pass_candidates["still_clipping"].append({"tool": t_name, "clipped": int(st["clipped"])})
+    for raw_api, cnt in csharp_summary["raw_sw_calls"].most_common():
+        if cnt >= 10:
+            next_pass_candidates["raw_com_to_wrap"].append({"api": raw_api, "count": int(cnt)})
+
     return {
         "server_name": server_label,
         "schema_source": schema_source,
@@ -1577,6 +1691,8 @@ def run_analysis(args: argparse.Namespace) -> dict[str, Any]:
         "out_degree": out_degree,
         "streak_3plus": streak_3plus,
         "symptoms": symptoms,
+        "baseline_comparison": baseline_comparison,
+        "next_pass_candidates": next_pass_candidates,
     }
 
 
@@ -2135,7 +2251,7 @@ def render_report(data: dict[str, Any], show_all_tools: bool = False) -> str:
     out = lines.append
 
     out("=" * 108)
-    out(f" SOLIDWORKS / C# MCP OPTIMIZATION REPORT (v2.2)  |  Server: {data['server_name']}")
+    out(f" SOLIDWORKS / C# MCP OPTIMIZATION REPORT (v3.0)  |  Server: {data['server_name']}")
     out("=" * 108)
     out(f" Schema Source        : {data['schema_source']}")
     out(f" Brain Roots Scanned  : {', '.join(data['brain_roots_scanned']) or 'none found'}")
@@ -2152,6 +2268,23 @@ def render_report(data: dict[str, Any], show_all_tools: bool = False) -> str:
 
     for w in data["warnings"]:
         out(f" [!] WARNING          : {w}")
+
+    bc = data.get("baseline_comparison")
+    if bc:
+        out("\n" + "-" * 108)
+        out(f" 0. BEFORE / AFTER DELTA COMPARISON (vs {Path(bc['baseline_path']).name})")
+        out("-" * 108)
+        raw_delta = bc["current_raw_tokens"] - bc["baseline_raw_tokens"]
+        raw_pct = ((bc["baseline_raw_tokens"] - bc["current_raw_tokens"]) / max(1, bc["baseline_raw_tokens"])) * 100.0
+        eager_pct = ((bc["baseline_raw_tokens"] - bc["eager_l0_tokens_per_turn"]) / max(1, bc["baseline_raw_tokens"])) * 100.0
+        out(f"  Registered Tools          : {bc['baseline_tools']} -> {bc['current_tools']} ({bc['current_tools'] - bc['baseline_tools']:+d})")
+        out(f"  Total Raw Schema Tokens   : {bc['baseline_raw_tokens']:,} -> {bc['current_raw_tokens']:,} ({raw_delta:+,} tok, {raw_pct:.2f}% reduction)")
+        out(f"  Eager L0 Static Tok/Turn  : {bc['eager_l0_tokens_per_turn']:,} tok ({bc['eager_count']} eager tools; {eager_pct:.1f}% vs full baseline)")
+        out(f"  JSON-Schema Noise Tokens  : {bc['baseline_noise_tokens']:,} -> {bc['current_noise_tokens']:,} tok")
+        out(f"  Lazy Schema Reads/Session : {bc['schema_reads_per_session']:.2f}")
+        med_ex_str = f"{bc['csharp_median_exec_sec']:.2f}s" if bc["csharp_median_exec_sec"] is not None else "n/a"
+        err_str = f"{bc['csharp_error_rate_pct']:.1f}%" if bc["csharp_error_rate_pct"] is not None else "n/a"
+        out(f"  sw_execute_csharp Latency : {med_ex_str} median  |  Error Rate: {err_str}")
 
     if data["session_details"]:
         out("\n Active SolidWorks Sessions Matched:")
@@ -2251,6 +2384,15 @@ def render_report(data: dict[str, Any], show_all_tools: bool = False) -> str:
             )
             if disc["cs_unused_doc_utils"]:
                 out(f" Unused Schema Helpers: {', '.join(disc['cs_unused_doc_utils'][:12])}")
+        sw_cnt = sum(cs["swhelper_calls"].values())
+        raw_cnt = sum(cs["raw_sw_calls"].values())
+        adopt_pct = (sw_cnt / (sw_cnt + raw_cnt) * 100.0) if (sw_cnt + raw_cnt) > 0 else 0.0
+        out(
+            f" SwHelper Adoption    : {adopt_pct:.1f}% ({sw_cnt} SwHelper/fluent calls vs {raw_cnt} raw COM calls)"
+        )
+        if cs["swhelper_calls"]:
+            sw_top = ", ".join(f"{k}({cnt}x)" for k, cnt in cs["swhelper_calls"].most_common(6))
+            out(f" Top SwHelper Calls   : {sw_top}")
         if cs["raw_sw_calls"]:
             raw_top = ", ".join(f"{k}({cnt}x)" for k, cnt in cs["raw_sw_calls"].most_common(8))
             out(f" Raw SW APIs to Wrap  : {raw_top}")
@@ -2300,6 +2442,30 @@ def render_report(data: dict[str, Any], show_all_tools: bool = False) -> str:
         out(f"   Evidence : {sym['evidence']}")
         out(f"   Fix      : {sym['fix']}")
 
+    npc = data.get("next_pass_candidates") or {}
+    out("\n" + "-" * 108)
+    out(" 5. NEXT-PASS CANDIDATE SUGGESTIONS")
+    out("-" * 108)
+    if npc.get("promote_lazy_to_eager"):
+        items = ", ".join(f"`{x['tool']}` ({x['calls']}x in {x['session_pct']}% sessions)" for x in npc["promote_lazy_to_eager"])
+        out(f"  Promote to Eager (>=5x & >=50% sess) : {items}")
+    else:
+        out("  Promote to Eager (>=5x & >=50% sess) : none")
+    if npc.get("demote_eager_to_lazy"):
+        out(f"  Demote to Lazy (0 calls)            : {', '.join(npc['demote_eager_to_lazy'])}")
+    else:
+        out("  Demote to Lazy (0 calls)            : none")
+    if npc.get("still_clipping"):
+        items = ", ".join(f"`{x['tool']}` ({x['clipped']}x)" for x in npc["still_clipping"])
+        out(f"  Still Clipping (>2KB guard)         : {items}")
+    else:
+        out("  Still Clipping (>2KB guard)         : none")
+    if npc.get("raw_com_to_wrap"):
+        items = ", ".join(f"`{x['api']}` ({x['count']}x)" for x in npc["raw_com_to_wrap"])
+        out(f"  Raw COM -> SwHelper (>=10x)         : {items}")
+    else:
+        out("  Raw COM -> SwHelper (>=10x)         : none")
+
     out("\n" + "=" * 108)
     return "\n".join(lines)
 
@@ -2322,6 +2488,18 @@ def main() -> None:
         type=str,
         default=None,
         help="Live tools/list JSON snapshot, mcp_config.json, or server .exe to compare against --baseline",
+    )
+    parser.add_argument(
+        "--baseline-tools-json",
+        type=str,
+        default=None,
+        help="Baseline tools/list JSON snapshot for Before/After delta comparison alongside trace analysis",
+    )
+    parser.add_argument(
+        "--since",
+        type=str,
+        default=None,
+        help="Only scan conversations modified on/after YYYY-MM-DD",
     )
     parser.add_argument("--compare", action="store_true", help="Compare --baseline against live MCP tools/list")
     parser.add_argument("--save-tools-json", type=str, default=None, help="Save probed tools/list JSON to this path")
