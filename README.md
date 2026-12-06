@@ -13,6 +13,7 @@ A collection of productivity macros for SOLIDWORKS designed to streamline CAD/CA
   * **Crisscross Bridge** (`BridgeMacroFeature`): Multi-tier tangent-line crisscross bridges (`1x..T x LayerHeight`) on downward-facing counterbores, hex nut traps, and multi-hole recessed pockets with explicit bridge-capability verification and backtracking/retry.
   * **Hole-Wizard Style Hybrid Editing** (`ISwComFeature` controllers + absorbed native Cut-Extrudes/Sketches) and per-body saved Print Bed orientation.
 * **[Multi-Body Joinery Add-in](src/SolidWorksJoineryAddin/)** — Native C# SolidWorks Add-in (`ISwAddin`) providing parametric Multi-Body Tab & Slot, Finger / Box Joints, Dados, and Rabbets with true 45° diagonal dogbone corner reliefs, signed fit clearances (+/-), directional poka-yoke tab keying to prevent assembly confusion, and native PropertyManager Page UI with 3D viewport callouts.
+* **[AspireGraphicsSync](AspireGraphicsSync.md)** — Automated Vectric Aspire binary `.stl` Graphics Body import, live B-Rep datum alignment, `IFeature.GetBox` bounding-box inspection, multi-sheet Bubinga stave chopping, 2–3 board glue-up compositing, PCA primary-axis grain alignment, and species-safe retexturing (`scripts/Sync-BookcaseAspireGraphics.ps1`).
 * **[ExportFacesToDXF](ExportFacesToDXF.md)** — Exports selected planar faces from parts, multibody models, or assemblies into clean, production-ready 2D DXF files with dedicated outline layers, per-face depth layers, and 100% closed vectors for CNC CAM tools.
 
 ---
