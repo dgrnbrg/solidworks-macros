@@ -1767,6 +1767,95 @@ return null;
         self.assertIn("Did you mean:", err_text)
         self.assertIn("CreateCenterRectangle", err_text)
 
+    def test_sw2027_autodiscovery_and_trampoline_binding_invariants(self) -> None:
+        for csproj_rel in (
+            "src/SwMcpTrampolineAddin/SwMcpTrampolineAddin.csproj",
+            "src/SolidWorksMcpServer/SolidWorksMcpServer.csproj",
+            "src/SolidWorks3DPrintDFMAddin/SolidWorks3DPrintDFMAddin.csproj",
+            "src/SolidWorksJoineryAddin/SolidWorksJoineryAddin.csproj",
+        ):
+            csproj_txt = (REPO_ROOT / csproj_rel).read_text(encoding="utf-8")
+            self.assertIn("$(SwRedistDir)", csproj_txt, f"Missing $(SwRedistDir) in {csproj_rel}")
+            self.assertIn("<SpecificVersion>False</SpecificVersion>", csproj_txt, f"Missing SpecificVersion=False in {csproj_rel}")
+
+        tramp_cs = (REPO_ROOT / "src" / "SwMcpTrampolineAddin" / "SwMcpTrampolineAddin.cs").read_text(encoding="utf-8")
+        self.assertIn("SolidWorks.Interop.", tramp_cs)
+        self.assertIn("AppDomain.CurrentDomain.GetAssemblies()", tramp_cs)
+
+        dyn_cs = (REPO_ROOT / "src" / "SolidWorksMcpServer" / "Tools" / "DynamicCSharpTool.cs").read_text(encoding="utf-8")
+        self.assertIn("System.IO.FileLoadException", dyn_cs)
+        self.assertIn("isInteropBindingFailure", dyn_cs)
+
+        drw_cs = (REPO_ROOT / "src" / "SolidWorksMcpServer" / "Tools" / "DrawingAndMcMasterTools.cs").read_text(encoding="utf-8")
+        self.assertIn("swDwgTemplateNone", drw_cs)
+
+        if not MCP_EXE.exists():
+            raise unittest.SkipTest(f"MCP executable not built yet: {MCP_EXE}")
+
+        with tempfile.TemporaryDirectory() as mock_root:
+            for yr in ("SOLIDWORKS 2025", "SOLIDWORKS 2026", "SOLIDWORKS 2027", "SOLIDWORKS Visualize 2027", "SOLIDWORKS Inspection 2027 AddIn"):
+                (Path(mock_root) / yr / "lang" / "english" / "sheetformat").mkdir(parents=True, exist_ok=True)
+
+            code = f"""
+int y35, y34;
+bool ok35 = SwConnectionManager.TryParseSolidWorksYearFromRevision("35.0.0", out y35);
+bool ok34 = SwConnectionManager.TryParseSolidWorksYearFromRevision("34.4.0", out y34);
+var descDirs = SwConnectionManager.EnumerateSolidWorksProgramDataDirs(@"lang\\english\\sheetformat", null, @"{mock_root}");
+var revDirs = SwConnectionManager.EnumerateSolidWorksProgramDataDirs(@"lang\\english\\sheetformat", "34.4.0", @"{mock_root}");
+string aFmt = SwConnectionManager.ResolveDefaultSheetFormat(null, "letter_8_5x11");
+string bFmt = SwConnectionManager.ResolveDefaultSheetFormat(null, "tabloid_11x17");
+string drwTpl = SwConnectionManager.ResolveDefaultTemplate(null, "drawing");
+string bomTpl = SwConnectionManager.ResolveDefaultBomTemplate(null);
+int interopMajor = typeof(ISldWorks).Assembly.GetName().Version.Major;
+return new {{
+    ok35, y35, ok34, y34,
+    descYears = descDirs.Select(d => Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(d))))).ToArray(),
+    revYears = revDirs.Select(d => Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(d))))).ToArray(),
+    aFmt, bFmt, drwTpl, bomTpl, interopMajor
+}};
+""".strip()
+
+            reqs = [
+                {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}},
+                {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "sw_execute_csharp",
+                        "arguments": {"allow_disconnected": True, "compile_only": False, "code_body": code},
+                    },
+                },
+            ]
+            resps = self._run_rpc_sequence(reqs)
+            by_id = {r["id"]: r for r in resps if "id" in r}
+            self.assertFalse(by_id[2]["result"]["isError"], by_id[2]["result"]["content"][0]["text"])
+            payload = json.loads(by_id[2]["result"]["content"][0]["text"])
+            if payload.get("spilled") and payload.get("saved_full_output_path"):
+                payload = json.loads(Path(payload["saved_full_output_path"]).read_text(encoding="utf-8"))
+            res = payload["result"]
+            self.assertTrue(res["ok35"])
+            self.assertEqual(res["y35"], 2027)
+            self.assertTrue(res["ok34"])
+            self.assertEqual(res["y34"], 2026)
+            self.assertEqual(res["descYears"], ["SOLIDWORKS 2027", "SOLIDWORKS 2026", "SOLIDWORKS 2025"])
+            self.assertEqual(res["revYears"], ["SOLIDWORKS 2026", "SOLIDWORKS 2027", "SOLIDWORKS 2025"])
+            if Path(r"C:\ProgramData\SolidWorks\SOLIDWORKS 2027\lang\english\sheetformat\a - landscape.slddrt").is_file():
+                self.assertIn("SOLIDWORKS 2027", res["aFmt"])
+                self.assertTrue(Path(res["aFmt"]).is_file())
+            if Path(r"C:\ProgramData\SolidWorks\SOLIDWORKS 2027\lang\english\sheetformat\b - landscape.slddrt").is_file():
+                self.assertIn("SOLIDWORKS 2027", res["bFmt"])
+                self.assertTrue(Path(res["bFmt"]).is_file())
+            if Path(r"C:\ProgramData\SolidWorks\SOLIDWORKS 2027\templates\Drawing.DRWDOT").is_file():
+                self.assertIn("SOLIDWORKS 2027", res["drwTpl"])
+                self.assertTrue(Path(res["drwTpl"]).is_file())
+            if Path(r"C:\Program Files\Dassault Systemes\SOLIDWORKS 3DEXPERIENCE R2027x\SOLIDWORKS\lang\english\bom-standard.sldbomtbt").is_file():
+                self.assertIn("R2027x", res["bomTpl"])
+                self.assertTrue(Path(res["bomTpl"]).is_file())
+            if Path(r"C:\Program Files\Dassault Systemes\SOLIDWORKS 3DEXPERIENCE R2027x\SOLIDWORKS\api\redist\SolidWorks.Interop.sldworks.dll").is_file():
+                self.assertEqual(res["interopMajor"], 35)
+
 
 if __name__ == "__main__":
     unittest.main()

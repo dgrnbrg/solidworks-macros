@@ -781,11 +781,18 @@ namespace SolidWorksMcpServer.Tools
 
                 if (unloadAura)
                 {
-                    string[] auraCandidates =
+                    string rev = null;
+                    try { rev = app.RevisionNumber(); } catch { }
+                    List<string> auraCandidates = new List<string>();
+                    foreach (string swInstallDir in SwConnectionManager.EnumerateSolidWorksInstallDirs(null, rev))
                     {
-                        @"C:\Program Files\Dassault Systemes\SOLIDWORKS 3DEXPERIENCE R2026x\win_b64\code\bin\SWAura\sldAuraEx.dll",
-                        @"C:\Program Files\Dassault Systemes\SOLIDWORKS 3DEXPERIENCE R2026x\win_b64\code\bin\SWAura\SldAuraEx.DLL"
-                    };
+                        string rRoot = Path.GetDirectoryName(swInstallDir);
+                        if (!string.IsNullOrWhiteSpace(rRoot))
+                        {
+                            auraCandidates.Add(Path.Combine(rRoot, @"win_b64\code\bin\SWAura\sldAuraEx.dll"));
+                            auraCandidates.Add(Path.Combine(rRoot, @"win_b64\code\bin\SWAura\SldAuraEx.DLL"));
+                        }
+                    }
                     string foundPath = null;
                     foreach (string c in auraCandidates)
                     {

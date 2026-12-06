@@ -311,11 +311,24 @@ namespace SolidWorks3DPrintDFMAddin
             try
             {
                 string guid = t.GUID.ToString("B").ToUpper();
-                string[] hklmPaths = new[]
+                System.Collections.Generic.List<string> hklmPaths = new System.Collections.Generic.List<string> { @"SOFTWARE\SolidWorks\AddIns\" + guid };
+                try
                 {
-                    @"SOFTWARE\SolidWorks\AddIns\" + guid,
-                    @"SOFTWARE\SolidWorks\SOLIDWORKS 2026\Addins\" + guid
-                };
+                    using (RegistryKey swRoot = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\SolidWorks"))
+                    {
+                        if (swRoot != null)
+                        {
+                            foreach (string sub in swRoot.GetSubKeyNames())
+                            {
+                                if (sub.StartsWith("SOLIDWORKS 20", StringComparison.OrdinalIgnoreCase))
+                                    hklmPaths.Add(@"SOFTWARE\SolidWorks\" + sub + @"\Addins\" + guid);
+                            }
+                        }
+                    }
+                }
+                catch { }
+                if (hklmPaths.Count == 1)
+                    hklmPaths.Add(@"SOFTWARE\SolidWorks\SOLIDWORKS 2027\Addins\" + guid);
 
                 foreach (string path in hklmPaths)
                 {
@@ -349,7 +362,21 @@ namespace SolidWorks3DPrintDFMAddin
             {
                 string guid = t.GUID.ToString("B").ToUpper();
                 Registry.LocalMachine.DeleteSubKeyTree(@"SOFTWARE\SolidWorks\AddIns\" + guid, false);
-                Registry.LocalMachine.DeleteSubKeyTree(@"SOFTWARE\SolidWorks\SOLIDWORKS 2026\Addins\" + guid, false);
+                try
+                {
+                    using (RegistryKey swRoot = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\SolidWorks"))
+                    {
+                        if (swRoot != null)
+                        {
+                            foreach (string sub in swRoot.GetSubKeyNames())
+                            {
+                                if (sub.StartsWith("SOLIDWORKS 20", StringComparison.OrdinalIgnoreCase))
+                                    Registry.LocalMachine.DeleteSubKeyTree(@"SOFTWARE\SolidWorks\" + sub + @"\Addins\" + guid, false);
+                            }
+                        }
+                    }
+                }
+                catch { }
                 Registry.CurrentUser.DeleteSubKeyTree(@"Software\SolidWorks\AddInsStartup\" + guid, false);
                 Registry.CurrentUser.DeleteSubKeyTree(@"Software\SolidWorks\AddIns\" + guid, false);
             }

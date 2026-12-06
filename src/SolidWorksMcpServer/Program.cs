@@ -1,4 +1,6 @@
 using System;
+using System.IO;
+using System.Reflection;
 using SolidWorksMcpServer.Core;
 using SolidWorksMcpServer.Protocol;
 using SolidWorksMcpServer.Tools;
@@ -7,9 +9,60 @@ namespace SolidWorksMcpServer
 {
     internal static class Program
     {
+        private static int _interopResolveInstalled;
+
+        private static void EnsureInteropAssemblyResolve()
+        {
+            if (System.Threading.Interlocked.CompareExchange(ref _interopResolveInstalled, 1, 0) != 0)
+                return;
+            AppDomain.CurrentDomain.AssemblyResolve += (sender, args) =>
+            {
+                if (string.IsNullOrEmpty(args.Name))
+                    return null;
+                try
+                {
+                    AssemblyName an = new AssemblyName(args.Name);
+                    string simpleName = an.Name;
+                    if (string.IsNullOrEmpty(simpleName) ||
+                        !simpleName.StartsWith("SolidWorks.Interop.", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return null;
+                    }
+
+                    foreach (Assembly loaded in AppDomain.CurrentDomain.GetAssemblies())
+                    {
+                        try
+                        {
+                            if (string.Equals(loaded.GetName().Name, simpleName, StringComparison.OrdinalIgnoreCase))
+                                return loaded;
+                        }
+                        catch { }
+                    }
+
+                    string exeDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
+                    if (!string.IsNullOrEmpty(exeDir))
+                    {
+                        string localCand = Path.Combine(exeDir, simpleName + ".dll");
+                        if (File.Exists(localCand))
+                            return Assembly.LoadFrom(localCand);
+                    }
+
+                    foreach (string redistDir in SwConnectionManager.EnumerateSolidWorksInstallDirs(@"api\redist"))
+                    {
+                        string redistCand = Path.Combine(redistDir, simpleName + ".dll");
+                        if (File.Exists(redistCand))
+                            return Assembly.LoadFrom(redistCand);
+                    }
+                }
+                catch { }
+                return null;
+            };
+        }
+
         [STAThread]
         private static int Main(string[] args)
         {
+            EnsureInteropAssemblyResolve();
             if (TryHandle3dxCliArgs(args, out int cliExitCode))
                 return cliExitCode;
 

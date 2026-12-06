@@ -3858,9 +3858,27 @@ namespace SolidWorksMcpServer.Tools
             return added;
         }
 
+        internal static string InferSheetSizeFromDimensions(int paperEnum, double widthM, double heightM)
+        {
+            if (paperEnum == (int)swDwgPaperSizes_e.swDwgPaperAsizeVertical || (heightM > widthM && widthM <= 0.25))
+                return "letter_portrait";
+            if (paperEnum == (int)swDwgPaperSizes_e.swDwgPaperAsize || widthM <= 0.30)
+                return "letter_8_5x11";
+            if (paperEnum == (int)swDwgPaperSizes_e.swDwgPaperCsize || (widthM > 0.48 && widthM <= 0.65))
+                return "c_landscape";
+            if (paperEnum == (int)swDwgPaperSizes_e.swDwgPaperDsize || widthM > 0.65)
+                return "d_landscape";
+            return "tabloid_11x17";
+        }
+
         private static McpToolResult HandleCreateDrawing(SwConnectionManager swMgr, Dictionary<string, object> args)
         {
             ISldWorks app = swMgr.GetApp(true);
+            return SwConnectionManager.RunWithModalGuard(app, () => HandleCreateDrawingCore(app, args));
+        }
+
+        private static McpToolResult HandleCreateDrawingCore(ISldWorks app, Dictionary<string, object> args)
+        {
             string sourcePath = JsonHelper.GetString(args, "source_model_path");
             if (string.IsNullOrWhiteSpace(sourcePath))
             {
@@ -3964,10 +3982,14 @@ namespace SolidWorksMcpServer.Tools
                     {
                         try
                         {
-                            drw.NewSheet4(reqSheetName, paperEnum, (int)swDwgTemplates_e.swDwgTemplateCustom,
-                                1.0, 2.0, false, sheetFormatPath, widthM, heightM, "Default", 0, 0, 0, 0, 0, 0);
+                            bool hasFmt = !string.IsNullOrWhiteSpace(sheetFormatPath);
+                            int tplKind = hasFmt
+                                ? (int)swDwgTemplates_e.swDwgTemplateCustom
+                                : (int)swDwgTemplates_e.swDwgTemplateNone;
+                            drw.NewSheet4(reqSheetName, paperEnum, tplKind,
+                                1.0, 2.0, false, hasFmt ? sheetFormatPath : "", widthM, heightM, "Default", 0, 0, 0, 0, 0, 0);
                             drw.ActivateSheet(reqSheetName);
-                            if (!string.IsNullOrWhiteSpace(sheetFormatPath))
+                            if (hasFmt)
                             {
                                 ReloadSheetFormatWithToggle(drw, reqSheetName, paperEnum, sheetFormatPath, widthM, heightM, forceToggle: true);
                             }
@@ -4280,6 +4302,11 @@ namespace SolidWorksMcpServer.Tools
                 return McpToolResult.Error("Active document must be a Drawing (.SLDDRW).");
 
             ISldWorks app = swMgr.GetApp(false);
+            return SwConnectionManager.RunWithModalGuard(app, () => HandleAddDrawingCalloutsCore(app, doc, drw, args));
+        }
+
+        private static McpToolResult HandleAddDrawingCalloutsCore(ISldWorks app, IModelDoc2 doc, IDrawingDoc drw, Dictionary<string, object> args)
+        {
             SwConnectionManager.ActivateDocumentSafe(app, doc);
 
             string reqSheet = JsonHelper.GetString(args, "sheet_name");
@@ -4311,7 +4338,7 @@ namespace SolidWorksMcpServer.Tools
             bool sheetFormatReloaded = false;
             if (reloadFormat || !string.IsNullOrWhiteSpace(explicitFormatPath))
             {
-                string sheetSizeHint = widthM <= 0.30 ? "letter_8_5x11" : "tabloid_11x17";
+                string sheetSizeHint = InferSheetSizeFromDimensions(paperEnum, widthM, heightM);
                 string resolvedFormat = SwConnectionManager.ResolveDefaultSheetFormat(app, sheetSizeHint, explicitFormatPath);
                 if (!string.IsNullOrWhiteSpace(resolvedFormat))
                 {
@@ -4341,7 +4368,7 @@ namespace SolidWorksMcpServer.Tools
                         drw.EditSheet();
                         if (rawNotes == null || rawNotes.Length < 3)
                         {
-                            string sheetSizeHint = widthM <= 0.30 ? "letter_8_5x11" : "tabloid_11x17";
+                            string sheetSizeHint = InferSheetSizeFromDimensions(paperEnum, widthM, heightM);
                             string resolvedFormat = SwConnectionManager.ResolveDefaultSheetFormat(app, sheetSizeHint, explicitFormatPath);
                             if (!string.IsNullOrWhiteSpace(resolvedFormat))
                                 sheetFormatReloaded = ReloadSheetFormatWithToggle(drw, curSheetName, paperEnum, resolvedFormat, widthM, heightM, forceToggle: true);

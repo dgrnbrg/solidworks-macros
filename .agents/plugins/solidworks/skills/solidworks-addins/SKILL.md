@@ -11,7 +11,7 @@ description: >-
 ## 1. Project & Build Setup (`.csproj` & `scripts/Build-Addin.ps1`)
 
 - **Target Framework & Platform**: Target `.NET Framework 4.0` (or `4.8`) with `<PlatformTarget>x64</PlatformTarget>` and `<RegisterForComInterop>false</RegisterForComInterop>`.
-- **SOLIDWORKS Interop References**: Reference the 64-bit redistributable assemblies from `C:\Program Files\Dassault Systemes\SOLIDWORKS 3DEXPERIENCE R2026x\SOLIDWORKS\api\redist\` with `<EmbedInteropTypes>False</EmbedInteropTypes>` and `<Private>True</Private>`:
+- **SOLIDWORKS Interop References**: Reference the 64-bit redistributable assemblies from `C:\Program Files\Dassault Systemes\SOLIDWORKS 3DEXPERIENCE R2027x\SOLIDWORKS\api\redist\` (or dynamic `$(SwRedistDir)` descending scan) with `<SpecificVersion>False</SpecificVersion>`, `<EmbedInteropTypes>False</EmbedInteropTypes>`, and `<Private>True</Private>`:
   - `SolidWorks.Interop.sldworks.dll`
   - `SolidWorks.Interop.swconst.dll`
   - `SolidWorks.Interop.swpublished.dll`
@@ -24,7 +24,7 @@ description: >-
 
 - **`HKEY_LOCAL_MACHINE` Requirement**: SOLIDWORKS **only** enumerates Add-ins listed under `HKLM` for **Tools > Add-Ins** (`HKCU\Software\SolidWorks\AddIns` is ignored):
   - `HKLM\SOFTWARE\SolidWorks\AddIns\<GUID>` (`(Default)` = `DWORD 1`, `Default` = `DWORD 1`, `Title`, `Description`)
-  - `HKLM\SOFTWARE\SolidWorks\SOLIDWORKS 2026\Addins\<GUID>` (`(Default)` = `DWORD 1`, `Default` = `DWORD 1`, `Title`, `Description`)
+  - `HKLM\SOFTWARE\SolidWorks\SOLIDWORKS 20XX\Addins\<GUID>` (`(Default)` = `DWORD 1`, `Default` = `DWORD 1`, `Title`, `Description`) for all installed `SOLIDWORKS 20*` keys (e.g., `SOLIDWORKS 2027`)
   - `HKCU\Software\SolidWorks\AddInsStartup\<GUID>` (`(Default)` = `DWORD 1` to load at startup)
 - **UAC Auto-Elevation**: In `scripts/Register-Addin.ps1`, check `WindowsPrincipal.IsInRole([WindowsBuiltInRole]::Administrator)` and self-elevate via `Start-Process -FilePath "powershell.exe" -ArgumentList ... -Verb RunAs -Wait -PassThru` so double-clicking `Install-Addin.bat` prompts via UAC automatically.
 - **`regasm /regfile` Trap**: Never rely on `regasm /regfile` to execute `[ComRegisterFunction]`—`/regfile` only exports standard `CLSID` entries and silently skips custom `[ComRegisterFunction]` methods. Always invoke 64-bit `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\regasm.exe /codebase "<dllPath>"` while elevated, AND explicitly write the `HKLM` and `HKCU\...\AddInsStartup` registry keys in the registration script.

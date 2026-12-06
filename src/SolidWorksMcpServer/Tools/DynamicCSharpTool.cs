@@ -699,18 +699,34 @@ namespace SolidWorksMcpServer.Tools
                         return PostEditPipeline.Apply(swMgr, model, args, tPayload, defaultReturnSummary: false, isError: false);
                     }
 
-                    return McpToolResult.JsonText(new
+                    string trampErr = JsonHelper.GetString(trampRes, "error", "Trampoline execution failed.");
+                    string trampExType = JsonHelper.GetString(trampRes, "exception_type", string.Empty);
+                    bool isInteropBindingFailure =
+                        string.Equals(trampExType, "System.IO.FileLoadException", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(trampExType, "System.IO.FileNotFoundException", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(trampExType, "System.BadImageFormatException", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(trampExType, "System.TypeLoadException", StringComparison.OrdinalIgnoreCase) ||
+                        trampErr.IndexOf("Could not load file or assembly 'SolidWorks.Interop", StringComparison.OrdinalIgnoreCase) >= 0;
+
+                    if (isInteropBindingFailure)
                     {
-                        compiled = true,
-                        executed = false,
-                        execution_layer = "trampoline",
-                        compiler = compilerKind,
-                        cache_hit = cacheHit,
-                        error = JsonHelper.GetString(trampRes, "error", "Trampoline execution failed."),
-                        exception_type = JsonHelper.GetString(trampRes, "exception_type"),
-                        details = JsonHelper.GetString(trampRes, "stack_trace"),
-                        logs = trampLogs
-                    }, isError: true);
+                        logs.Add("WARNING: Trampoline Layer B hit interop binding error (" + trampExType + ": " + trampErr + "); falling back to out-of-process Layer A.");
+                    }
+                    else
+                    {
+                        return McpToolResult.JsonText(new
+                        {
+                            compiled = true,
+                            executed = false,
+                            execution_layer = "trampoline",
+                            compiler = compilerKind,
+                            cache_hit = cacheHit,
+                            error = trampErr,
+                            exception_type = trampExType,
+                            details = JsonHelper.GetString(trampRes, "stack_trace"),
+                            logs = trampLogs
+                        }, isError: true);
+                    }
                 }
             }
 

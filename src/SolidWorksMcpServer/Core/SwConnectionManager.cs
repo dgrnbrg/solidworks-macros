@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using Microsoft.Win32;
 using SolidWorks.Interop.sldworks;
@@ -1440,9 +1441,208 @@ namespace SolidWorksMcpServer.Core
             MapPointToSketch2D(arr, mx, my, mz, out sx, out sy);
         }
 
+        public static bool TryParseSolidWorksYearFromRevision(string revisionNumber, out int year)
+        {
+            year = 0;
+            if (string.IsNullOrWhiteSpace(revisionNumber))
+                return false;
+
+            string trimmed = revisionNumber.Trim();
+            Match m = Regex.Match(trimmed, @"^(\d+)(?:\.|$)");
+            if (!m.Success)
+                return false;
+
+            if (!int.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int num))
+                return false;
+
+            if (num >= 2000 && num <= 2099)
+            {
+                year = num;
+                return true;
+            }
+            if (num >= 20 && num <= 99)
+            {
+                year = 1992 + num;
+                return true;
+            }
+            return false;
+        }
+
+        private static string GetSafeRevisionNumber(ISldWorks app)
+        {
+            if (app == null) return null;
+            try { return app.RevisionNumber(); }
+            catch { return null; }
+        }
+
+        private static bool TryExtractSolidWorksYearFromPath(string path, out int year)
+        {
+            year = 0;
+            if (string.IsNullOrWhiteSpace(path))
+                return false;
+            Match m = Regex.Match(path, @"(?:\\|/)SOLIDWORKS\s+(20\d{2})(?:\\|/|$)|R(20\d{2})x(?:\\|/|$)", RegexOptions.IgnoreCase);
+            if (!m.Success)
+                return false;
+            string yStr = !string.IsNullOrEmpty(m.Groups[1].Value) ? m.Groups[1].Value : m.Groups[2].Value;
+            return int.TryParse(yStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out year);
+        }
+
+        public static List<string> EnumerateSolidWorksProgramDataDirs(
+            string relativeSubPath,
+            string revisionNumber = null,
+            string programDataSolidWorksRoot = null)
+        {
+            List<string> roots = new List<string>();
+            if (!string.IsNullOrWhiteSpace(programDataSolidWorksRoot))
+            {
+                roots.Add(programDataSolidWorksRoot.Trim());
+            }
+            else
+            {
+                try
+                {
+                    string commonAppData = System.Environment.GetFolderPath(System.Environment.SpecialFolder.CommonApplicationData);
+                    if (!string.IsNullOrWhiteSpace(commonAppData))
+                        roots.Add(Path.Combine(commonAppData, "SolidWorks"));
+                }
+                catch { }
+                string defaultRoot = @"C:\ProgramData\SolidWorks";
+                if (!roots.Exists(r => string.Equals(r, defaultRoot, StringComparison.OrdinalIgnoreCase)))
+                    roots.Add(defaultRoot);
+            }
+
+            List<KeyValuePair<int, string>> yearDirs = new List<KeyValuePair<int, string>>();
+            foreach (string root in roots)
+            {
+                if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
+                    continue;
+                try
+                {
+                    foreach (string dir in Directory.GetDirectories(root, "SOLIDWORKS 20*"))
+                    {
+                        string name = Path.GetFileName(dir);
+                        Match m = Regex.Match(name ?? string.Empty, @"^SOLIDWORKS\s+(20\d{2})$", RegexOptions.IgnoreCase);
+                        if (!m.Success)
+                            continue;
+                        if (int.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int yr))
+                            yearDirs.Add(new KeyValuePair<int, string>(yr, dir));
+                    }
+                }
+                catch { }
+            }
+
+            TryParseSolidWorksYearFromRevision(revisionNumber, out int activeYear);
+            yearDirs.Sort((a, b) =>
+            {
+                bool aMatch = activeYear >= 2000 && a.Key == activeYear;
+                bool bMatch = activeYear >= 2000 && b.Key == activeYear;
+                if (aMatch != bMatch)
+                    return aMatch ? -1 : 1;
+                return b.Key.CompareTo(a.Key);
+            });
+
+            List<string> results = new List<string>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (KeyValuePair<int, string> yd in yearDirs)
+            {
+                string candidate = string.IsNullOrWhiteSpace(relativeSubPath)
+                    ? yd.Value
+                    : Path.Combine(yd.Value, relativeSubPath);
+                if (Directory.Exists(candidate) && seen.Add(candidate))
+                    results.Add(candidate);
+            }
+            return results;
+        }
+
+        public static List<string> EnumerateSolidWorksInstallDirs(
+            string relativeSubPath,
+            string revisionNumber = null,
+            string dassaultRoot = null)
+        {
+            string root = !string.IsNullOrWhiteSpace(dassaultRoot)
+                ? dassaultRoot.Trim()
+                : @"C:\Program Files\Dassault Systemes";
+
+            List<KeyValuePair<int, string>> yearDirs = new List<KeyValuePair<int, string>>();
+            if (Directory.Exists(root))
+            {
+                try
+                {
+                    foreach (string dir in Directory.GetDirectories(root, "SOLIDWORKS 3DEXPERIENCE R20*x"))
+                    {
+                        string name = Path.GetFileName(dir);
+                        Match m = Regex.Match(name ?? string.Empty, @"^SOLIDWORKS 3DEXPERIENCE R(20\d{2})x$", RegexOptions.IgnoreCase);
+                        if (!m.Success)
+                            continue;
+                        if (int.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int yr))
+                        {
+                            string swDir = Path.Combine(dir, "SOLIDWORKS");
+                            yearDirs.Add(new KeyValuePair<int, string>(yr, swDir));
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            TryParseSolidWorksYearFromRevision(revisionNumber, out int activeYear);
+            yearDirs.Sort((a, b) =>
+            {
+                bool aMatch = activeYear >= 2000 && a.Key == activeYear;
+                bool bMatch = activeYear >= 2000 && b.Key == activeYear;
+                if (aMatch != bMatch)
+                    return aMatch ? -1 : 1;
+                return b.Key.CompareTo(a.Key);
+            });
+
+            List<string> results = new List<string>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (KeyValuePair<int, string> yd in yearDirs)
+            {
+                string candidate = string.IsNullOrWhiteSpace(relativeSubPath)
+                    ? yd.Value
+                    : Path.Combine(yd.Value, relativeSubPath);
+                if (Directory.Exists(candidate) && seen.Add(candidate))
+                    results.Add(candidate);
+            }
+
+            string corpBase = @"C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS";
+            string corpCandidate = string.IsNullOrWhiteSpace(relativeSubPath)
+                ? corpBase
+                : Path.Combine(corpBase, relativeSubPath);
+            if (Directory.Exists(corpCandidate) && seen.Add(corpCandidate))
+                results.Add(corpCandidate);
+
+            return results;
+        }
+
+        private static void AddPreferenceDirsWithActiveYearPriority(
+            List<string> targetDirs,
+            string prefDirsRaw,
+            int activeYear,
+            List<string> deferredStaleDirs)
+        {
+            if (string.IsNullOrWhiteSpace(prefDirsRaw))
+                return;
+            foreach (string raw in prefDirsRaw.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string dir = raw.Trim();
+                if (string.IsNullOrWhiteSpace(dir))
+                    continue;
+                if (activeYear >= 2000 &&
+                    TryExtractSolidWorksYearFromPath(dir, out int dirYear) &&
+                    dirYear != activeYear)
+                {
+                    deferredStaleDirs.Add(dir);
+                }
+                else
+                {
+                    targetDirs.Add(dir);
+                }
+            }
+        }
+
         public static string ResolveDefaultTemplate(ISldWorks app, string docType)
         {
-            string swTemplateDir = @"C:\ProgramData\SOLIDWORKS\SOLIDWORKS 2026\templates";
             string t = (docType ?? "part").ToLowerInvariant();
             string file = "Part.PRTDOT";
             int pref = (int)swUserPreferenceStringValue_e.swDefaultTemplatePart;
@@ -1457,13 +1657,41 @@ namespace SolidWorksMcpServer.Core
                 pref = (int)swUserPreferenceStringValue_e.swDefaultTemplateDrawing;
             }
 
-            string userDefault = app != null ? app.GetUserPreferenceStringValue(pref) : null;
-            if (!string.IsNullOrWhiteSpace(userDefault) && File.Exists(userDefault))
+            string rev = GetSafeRevisionNumber(app);
+            TryParseSolidWorksYearFromRevision(rev, out int activeYear);
+
+            string userDefault = null;
+            if (app != null)
+            {
+                try { userDefault = app.GetUserPreferenceStringValue(pref); } catch { }
+            }
+
+            bool userDefaultExists = !string.IsNullOrWhiteSpace(userDefault) && File.Exists(userDefault);
+            bool userDefaultIsStaleYear = userDefaultExists &&
+                activeYear >= 2000 &&
+                TryExtractSolidWorksYearFromPath(userDefault, out int tplYear) &&
+                tplYear != activeYear;
+
+            if (userDefaultExists && !userDefaultIsStaleYear)
                 return userDefault;
 
-            string candidate = Path.Combine(swTemplateDir, file);
-            if (File.Exists(candidate))
-                return candidate;
+            List<string> searchDirs = new List<string>();
+            searchDirs.AddRange(EnumerateSolidWorksProgramDataDirs("templates", rev));
+            searchDirs.AddRange(EnumerateSolidWorksInstallDirs(@"lang\english\Tutorial", rev));
+
+            foreach (string dir in searchDirs)
+            {
+                try
+                {
+                    string candidate = Path.Combine(dir, file);
+                    if (File.Exists(candidate))
+                        return candidate;
+                }
+                catch { }
+            }
+
+            if (userDefaultExists)
+                return userDefault;
 
             return string.Empty;
         }
@@ -1522,23 +1750,23 @@ namespace SolidWorksMcpServer.Core
                 ? (explicitFormatPath.EndsWith(".slddrt", StringComparison.OrdinalIgnoreCase) ? explicitFormatPath : (explicitFormatPath + ".slddrt"))
                 : defaultFile;
 
+            string rev = GetSafeRevisionNumber(app);
+            TryParseSolidWorksYearFromRevision(rev, out int activeYear);
+
             List<string> searchDirs = new List<string>();
+            List<string> deferredStaleDirs = new List<string>();
             if (app != null)
             {
                 try
                 {
                     string prefDirs = app.GetUserPreferenceStringValue((int)swUserPreferenceStringValue_e.swFileLocationsSheetFormat);
-                    if (!string.IsNullOrWhiteSpace(prefDirs))
-                    {
-                        foreach (string d in prefDirs.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
-                            searchDirs.Add(d.Trim());
-                    }
+                    AddPreferenceDirsWithActiveYearPriority(searchDirs, prefDirs, activeYear, deferredStaleDirs);
                 }
                 catch { }
             }
-            searchDirs.Add(@"C:\ProgramData\SOLIDWORKS\SOLIDWORKS 2026\lang\english\sheetformat");
-            searchDirs.Add(@"C:\Program Files\Dassault Systemes\SOLIDWORKS 3DEXPERIENCE R2026x\SOLIDWORKS\lang\english\sheetformat");
-            searchDirs.Add(@"C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS\lang\english\sheetformat");
+            searchDirs.AddRange(EnumerateSolidWorksProgramDataDirs(@"lang\english\sheetformat", rev));
+            searchDirs.AddRange(EnumerateSolidWorksInstallDirs(@"lang\english\sheetformat", rev));
+            searchDirs.AddRange(deferredStaleDirs);
 
             foreach (string dir in searchDirs)
             {
@@ -1566,23 +1794,23 @@ namespace SolidWorksMcpServer.Core
                 ? (explicitBomTemplatePath.EndsWith(".sldbomtbt", StringComparison.OrdinalIgnoreCase) ? explicitBomTemplatePath : (explicitBomTemplatePath + ".sldbomtbt"))
                 : "bom-standard.sldbomtbt";
 
+            string rev = GetSafeRevisionNumber(app);
+            TryParseSolidWorksYearFromRevision(rev, out int activeYear);
+
             List<string> searchDirs = new List<string>();
+            List<string> deferredStaleDirs = new List<string>();
             if (app != null)
             {
                 try
                 {
                     string prefDirs = app.GetUserPreferenceStringValue((int)swUserPreferenceStringValue_e.swFileLocationsBOMTemplates);
-                    if (!string.IsNullOrWhiteSpace(prefDirs))
-                    {
-                        foreach (string d in prefDirs.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
-                            searchDirs.Add(d.Trim());
-                    }
+                    AddPreferenceDirsWithActiveYearPriority(searchDirs, prefDirs, activeYear, deferredStaleDirs);
                 }
                 catch { }
             }
-            searchDirs.Add(@"C:\Program Files\Dassault Systemes\SOLIDWORKS 3DEXPERIENCE R2026x\SOLIDWORKS\lang\english");
-            searchDirs.Add(@"C:\ProgramData\SOLIDWORKS\SOLIDWORKS 2026\lang\english");
-            searchDirs.Add(@"C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS\lang\english");
+            searchDirs.AddRange(EnumerateSolidWorksInstallDirs(@"lang\english", rev));
+            searchDirs.AddRange(EnumerateSolidWorksProgramDataDirs(@"lang\english", rev));
+            searchDirs.AddRange(deferredStaleDirs);
 
             foreach (string dir in searchDirs)
             {

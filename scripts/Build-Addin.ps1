@@ -78,23 +78,24 @@ foreach ($proj in $targetProjects) {
     $dll = $proj.OutputDll
     $pdb = [System.IO.Path]::ChangeExtension($dll, ".pdb")
 
-    # Clean up old .bak files if unlocked, and move any currently locked .dll/.pdb aside so MSBuild never blocks
-    Get-ChildItem (Split-Path $dll -Parent) -Filter "*.bak*" -ErrorAction SilentlyContinue | ForEach-Object {
+    # Clean up old .bak files if unlocked, and move any currently locked .dll/.pdb/interop DLLs aside so MSBuild never blocks
+    $projOutDir = Split-Path $dll -Parent
+    Get-ChildItem $projOutDir -Filter "*.bak*" -ErrorAction SilentlyContinue | ForEach-Object {
         Remove-Item $_.FullName -Force -ErrorAction SilentlyContinue
     }
-    if (Test-Path $dll) {
-        $bakDll = "$dll.bak.$([DateTime]::Now.Ticks)"
-        try {
-            Move-Item -Path $dll -Destination $bakDll -Force -ErrorAction Stop
-            Remove-Item -Path $bakDll -Force -ErrorAction SilentlyContinue
-        } catch { }
+    $lockedFiles = @($dll, $pdb)
+    $interopFiles = Get-ChildItem $projOutDir -Filter "SolidWorks.Interop.*.dll" -ErrorAction SilentlyContinue
+    if ($interopFiles) {
+        $lockedFiles += @($interopFiles | ForEach-Object { $_.FullName })
     }
-    if (Test-Path $pdb) {
-        $bakPdb = "$pdb.bak.$([DateTime]::Now.Ticks)"
-        try {
-            Move-Item -Path $pdb -Destination $bakPdb -Force -ErrorAction Stop
-            Remove-Item -Path $bakPdb -Force -ErrorAction SilentlyContinue
-        } catch { }
+    foreach ($locked in $lockedFiles) {
+        if (Test-Path $locked) {
+            $bak = "$locked.bak.$([DateTime]::Now.Ticks)"
+            try {
+                Move-Item -Path $locked -Destination $bak -Force -ErrorAction Stop
+                Remove-Item -Path $bak -Force -ErrorAction SilentlyContinue
+            } catch { }
+        }
     }
 
     Write-Host "Building project: $($proj.Csproj) ($Configuration|x64)" -ForegroundColor Cyan

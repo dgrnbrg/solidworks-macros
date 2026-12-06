@@ -54,6 +54,10 @@ if (Test-Path $outDir) {
         (Join-Path $outDir "SwMcpTrampolineAddin.dll"),
         (Join-Path $outDir "SwMcpTrampolineAddin.pdb")
     )
+    $interopFiles = Get-ChildItem $outDir -Filter "SolidWorks.Interop.*.dll" -ErrorAction SilentlyContinue
+    if ($interopFiles) {
+        $lockedCandidates += @($interopFiles | ForEach-Object { $_.FullName })
+    }
     foreach ($locked in $lockedCandidates) {
         if (Test-Path $locked) {
             $bak = "$locked.bak.$([DateTime]::Now.Ticks)"

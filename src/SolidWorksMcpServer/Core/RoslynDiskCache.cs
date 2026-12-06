@@ -44,7 +44,8 @@ namespace SolidWorksMcpServer.Core
 
         public static string ComputeCacheKey(string wrappedSource)
         {
-            string payload = GetSwHelperMvid() + "\n" + (wrappedSource ?? string.Empty);
+            string interopFullName = typeof(ISldWorks).Assembly.FullName ?? string.Empty;
+            string payload = GetSwHelperMvid() + "\n" + interopFullName + "\n" + (wrappedSource ?? string.Empty);
             using (SHA256 sha = SHA256.Create())
             {
                 byte[] bytes = sha.ComputeHash(Encoding.UTF8.GetBytes(payload));

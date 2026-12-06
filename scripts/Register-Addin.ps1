@@ -93,11 +93,17 @@ foreach ($addin in $addins) {
         Write-Error "DLL not found at: $dllPath. Please run scripts\Build-Addin.ps1 first."
     }
 
+    $swVersionKeys = @(Get-ChildItem "HKLM:\SOFTWARE\SolidWorks" -ErrorAction SilentlyContinue |
+        Where-Object { $_.PSChildName -match '^SOLIDWORKS 20\d{2}$' } |
+        ForEach-Object { "HKLM\SOFTWARE\SolidWorks\$($_.PSChildName)\Addins\$addinGuid" })
+
     if ($Unregister) {
         Write-Host "Unregistering $($addin.Name)..." -ForegroundColor Yellow
         & $regasm /u "$dllPath"
         & reg.exe delete "HKLM\SOFTWARE\SolidWorks\AddIns\$addinGuid" /f 2>$null | Out-Null
-        & reg.exe delete "HKLM\SOFTWARE\SolidWorks\SOLIDWORKS 2026\Addins\$addinGuid" /f 2>$null | Out-Null
+        foreach ($verKey in $swVersionKeys) {
+            & reg.exe delete $verKey /f 2>$null | Out-Null
+        }
         & reg.exe delete "HKCU\Software\SolidWorks\AddInsStartup\$addinGuid" /f 2>$null | Out-Null
         & reg.exe delete "HKCU\Software\SolidWorks\AddIns\$addinGuid" /f 2>$null | Out-Null
         Write-Host "Unregistered $($addin.Name) successfully." -ForegroundColor Green
@@ -110,11 +116,11 @@ foreach ($addin in $addins) {
             Write-Error "regasm failed for $($addin.Name) with exit code $LASTEXITCODE"
         }
 
-        # 2. Explicitly write HKLM\SOFTWARE\SolidWorks\AddIns\<GUID> and SOLIDWORKS 2026\Addins\<GUID>
-        $hklmKeys = @(
-            "HKLM\SOFTWARE\SolidWorks\AddIns\$addinGuid",
-            "HKLM\SOFTWARE\SolidWorks\SOLIDWORKS 2026\Addins\$addinGuid"
-        )
+        # 2. Explicitly write HKLM\SOFTWARE\SolidWorks\AddIns\<GUID> and SOLIDWORKS 20XX\Addins\<GUID>
+        $hklmKeys = @("HKLM\SOFTWARE\SolidWorks\AddIns\$addinGuid") + $swVersionKeys
+        if ($swVersionKeys.Count -eq 0) {
+            $hklmKeys += "HKLM\SOFTWARE\SolidWorks\SOLIDWORKS 2027\Addins\$addinGuid"
+        }
 
         foreach ($regKey in $hklmKeys) {
             & reg.exe add $regKey /ve /t REG_DWORD /d 1 /f | Out-Null

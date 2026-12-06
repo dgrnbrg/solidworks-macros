@@ -869,9 +869,28 @@ namespace SolidWorksMcpServer.Core
                 return;
             }
 
-            string logPath = Path.Combine(
+            string swAppDataRoot = Path.Combine(
                 System.Environment.GetFolderPath(System.Environment.SpecialFolder.ApplicationData),
-                @"SolidWorks\SOLIDWORKS 2026\3dexperience-log.json");
+                "SolidWorks");
+            List<string> logCandidates = new List<string>();
+            if (Directory.Exists(swAppDataRoot))
+            {
+                try
+                {
+                    List<KeyValuePair<int, string>> byYear = new List<KeyValuePair<int, string>>();
+                    foreach (string dir in Directory.GetDirectories(swAppDataRoot, "SOLIDWORKS 20*"))
+                    {
+                        string name = Path.GetFileName(dir) ?? string.Empty;
+                        System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(name, @"^SOLIDWORKS\s+(20\d{2})$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                        if (m.Success && int.TryParse(m.Groups[1].Value, out int yr))
+                            byYear.Add(new KeyValuePair<int, string>(yr, Path.Combine(dir, "3dexperience-log.json")));
+                    }
+                    byYear.Sort((a, b) => b.Key.CompareTo(a.Key));
+                    foreach (var kv in byYear)
+                        logCandidates.Add(kv.Value);
+                }
+                catch { }
+            }
 
             Stopwatch sw = Stopwatch.StartNew();
             bool loggedIn = false;
@@ -879,7 +898,12 @@ namespace SolidWorksMcpServer.Core
             {
                 try
                 {
-                    if (File.Exists(logPath))
+                    string logPath = null;
+                    foreach (string cand in logCandidates)
+                    {
+                        if (File.Exists(cand)) { logPath = cand; break; }
+                    }
+                    if (!string.IsNullOrEmpty(logPath) && File.Exists(logPath))
                     {
                         DateTime writeTime = File.GetLastWriteTime(logPath);
                         if (writeTime >= procStart.AddSeconds(-2.0))

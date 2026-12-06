@@ -47,6 +47,11 @@ namespace SwMcpTrampolineAddin
 
         private static int _resolveHookInstalled;
 
+        static SwMcpTrampolineAddin()
+        {
+            EnsureAssemblyResolveHook();
+        }
+
         public bool ConnectToSW(object ThisSW, int cookie)
         {
             _swApp = (ISldWorks)ThisSW;
@@ -85,11 +90,14 @@ namespace SwMcpTrampolineAddin
         public string PingTrampoline()
         {
             JavaScriptSerializer js = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+            string interopVersion = string.Empty;
+            try { interopVersion = typeof(ISldWorks).Assembly.GetName().Version.ToString(); } catch { }
             return js.Serialize(new Dictionary<string, object>
             {
                 { "ok", true },
                 { "pid", Process.GetCurrentProcess().Id },
                 { "addin_guid", "7F4B2C91-8A1E-4D63-B502-E9A41D3C8F72" },
+                { "interop_version", interopVersion },
                 { "loaded_payloads", _payloadAssemblies.Count },
                 { "loaded_helpers", _helperAssembliesByName.Count }
             });
@@ -107,9 +115,11 @@ namespace SwMcpTrampolineAddin
 
         private string ExecuteInProcessCore(string requestJson)
         {
+            EnsureAssemblyResolveHook();
             JavaScriptSerializer js = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
             List<string> logs = new List<string>();
 
+            _resolveScopeDepth++;
             try
             {
                 Dictionary<string, object> req = js.Deserialize<Dictionary<string, object>>(requestJson ?? "{}")
@@ -187,7 +197,6 @@ namespace SwMcpTrampolineAddin
                 }
 
                 object resultObj = null;
-                _resolveScopeDepth++;
                 try
                 {
                     resultObj = runMethod.Invoke(null, new object[] { _swApp, swModel, swPart, swAssy, swDraw, logFn });
@@ -220,10 +229,6 @@ namespace SwMcpTrampolineAddin
                         { "logs", logs }
                     });
                 }
-                finally
-                {
-                    _resolveScopeDepth--;
-                }
 
                 return js.Serialize(new Dictionary<string, object>
                 {
@@ -243,6 +248,10 @@ namespace SwMcpTrampolineAddin
                     { "stack_trace", ex.ToString() },
                     { "logs", logs }
                 });
+            }
+            finally
+            {
+                _resolveScopeDepth--;
             }
         }
 
@@ -292,14 +301,50 @@ namespace SwMcpTrampolineAddin
 
         private static Assembly OnScopedAssemblyResolve(object sender, ResolveEventArgs args)
         {
-            if (_resolveScopeDepth <= 0 || string.IsNullOrEmpty(args.Name))
+            if (string.IsNullOrEmpty(args.Name))
                 return null;
 
             try
             {
                 AssemblyName an = new AssemblyName(args.Name);
-                if (!string.IsNullOrEmpty(an.Name) && _helperAssembliesByName.TryGetValue(an.Name, out Assembly cached))
+                string simpleName = an.Name;
+                if (string.IsNullOrEmpty(simpleName))
+                    return null;
+
+                if (_resolveScopeDepth > 0 && _helperAssembliesByName.TryGetValue(simpleName, out Assembly cached))
                     return cached;
+
+                bool isSwInterop = simpleName.StartsWith("SolidWorks.Interop.", StringComparison.OrdinalIgnoreCase);
+                if (isSwInterop && (_resolveScopeDepth > 0 || args.RequestingAssembly == typeof(SwMcpTrampolineAddin).Assembly))
+                {
+                    foreach (Assembly loaded in AppDomain.CurrentDomain.GetAssemblies())
+                    {
+                        try
+                        {
+                            if (string.Equals(loaded.GetName().Name, simpleName, StringComparison.OrdinalIgnoreCase))
+                                return loaded;
+                        }
+                        catch { }
+                    }
+
+                    string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+                    string addinDir = Path.GetDirectoryName(typeof(SwMcpTrampolineAddin).Assembly.Location);
+                    string[] probeDirs = new[]
+                    {
+                        string.IsNullOrEmpty(baseDir) ? null : Path.Combine(baseDir, @"api\redist"),
+                        baseDir,
+                        addinDir
+                    };
+                    foreach (string dir in probeDirs)
+                    {
+                        if (string.IsNullOrWhiteSpace(dir)) continue;
+                        string candidate = Path.Combine(dir, simpleName + ".dll");
+                        if (File.Exists(candidate))
+                        {
+                            try { return Assembly.LoadFrom(candidate); } catch { }
+                        }
+                    }
+                }
             }
             catch { }
 
@@ -382,11 +427,24 @@ namespace SwMcpTrampolineAddin
             try
             {
                 string guid = t.GUID.ToString("B").ToUpper();
-                string[] hklmPaths = new[]
+                List<string> hklmPaths = new List<string> { @"SOFTWARE\SolidWorks\AddIns\" + guid };
+                try
                 {
-                    @"SOFTWARE\SolidWorks\AddIns\" + guid,
-                    @"SOFTWARE\SolidWorks\SOLIDWORKS 2026\Addins\" + guid
-                };
+                    using (RegistryKey swRoot = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\SolidWorks"))
+                    {
+                        if (swRoot != null)
+                        {
+                            foreach (string sub in swRoot.GetSubKeyNames())
+                            {
+                                if (sub.StartsWith("SOLIDWORKS 20", StringComparison.OrdinalIgnoreCase))
+                                    hklmPaths.Add(@"SOFTWARE\SolidWorks\" + sub + @"\Addins\" + guid);
+                            }
+                        }
+                    }
+                }
+                catch { }
+                if (hklmPaths.Count == 1)
+                    hklmPaths.Add(@"SOFTWARE\SolidWorks\SOLIDWORKS 2027\Addins\" + guid);
 
                 foreach (string path in hklmPaths)
                 {
@@ -418,7 +476,21 @@ namespace SwMcpTrampolineAddin
             {
                 string guid = t.GUID.ToString("B").ToUpper();
                 Registry.LocalMachine.DeleteSubKeyTree(@"SOFTWARE\SolidWorks\AddIns\" + guid, false);
-                Registry.LocalMachine.DeleteSubKeyTree(@"SOFTWARE\SolidWorks\SOLIDWORKS 2026\Addins\" + guid, false);
+                try
+                {
+                    using (RegistryKey swRoot = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\SolidWorks"))
+                    {
+                        if (swRoot != null)
+                        {
+                            foreach (string sub in swRoot.GetSubKeyNames())
+                            {
+                                if (sub.StartsWith("SOLIDWORKS 20", StringComparison.OrdinalIgnoreCase))
+                                    Registry.LocalMachine.DeleteSubKeyTree(@"SOFTWARE\SolidWorks\" + sub + @"\Addins\" + guid, false);
+                            }
+                        }
+                    }
+                }
+                catch { }
                 Registry.CurrentUser.DeleteSubKeyTree(@"Software\SolidWorks\AddInsStartup\" + guid, false);
                 Registry.CurrentUser.DeleteSubKeyTree(@"Software\SolidWorks\AddIns\" + guid, false);
             }

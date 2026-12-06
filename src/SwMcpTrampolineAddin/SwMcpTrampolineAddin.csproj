@@ -33,6 +33,14 @@
     <PlatformTarget>x64</PlatformTarget>
     <RegisterForComInterop>false</RegisterForComInterop>
   </PropertyGroup>
+  <PropertyGroup>
+    <SwRedistDir Condition="Exists('C:\Program Files\Dassault Systemes\SOLIDWORKS 3DEXPERIENCE R2029x\SOLIDWORKS\api\redist\SolidWorks.Interop.sldworks.dll')">C:\Program Files\Dassault Systemes\SOLIDWORKS 3DEXPERIENCE R2029x\SOLIDWORKS\api\redist</SwRedistDir>
+    <SwRedistDir Condition="'$(SwRedistDir)' == '' And Exists('C:\Program Files\Dassault Systemes\SOLIDWORKS 3DEXPERIENCE R2028x\SOLIDWORKS\api\redist\SolidWorks.Interop.sldworks.dll')">C:\Program Files\Dassault Systemes\SOLIDWORKS 3DEXPERIENCE R2028x\SOLIDWORKS\api\redist</SwRedistDir>
+    <SwRedistDir Condition="'$(SwRedistDir)' == '' And Exists('C:\Program Files\Dassault Systemes\SOLIDWORKS 3DEXPERIENCE R2027x\SOLIDWORKS\api\redist\SolidWorks.Interop.sldworks.dll')">C:\Program Files\Dassault Systemes\SOLIDWORKS 3DEXPERIENCE R2027x\SOLIDWORKS\api\redist</SwRedistDir>
+    <SwRedistDir Condition="'$(SwRedistDir)' == '' And Exists('C:\Program Files\Dassault Systemes\SOLIDWORKS 3DEXPERIENCE R2026x\SOLIDWORKS\api\redist\SolidWorks.Interop.sldworks.dll')">C:\Program Files\Dassault Systemes\SOLIDWORKS 3DEXPERIENCE R2026x\SOLIDWORKS\api\redist</SwRedistDir>
+    <SwRedistDir Condition="'$(SwRedistDir)' == '' And Exists('C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS\api\redist\SolidWorks.Interop.sldworks.dll')">C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS\api\redist</SwRedistDir>
+    <SwRedistDir Condition="'$(SwRedistDir)' == ''">C:\Program Files\Dassault Systemes\SOLIDWORKS 3DEXPERIENCE R2027x\SOLIDWORKS\api\redist</SwRedistDir>
+  </PropertyGroup>
   <ItemGroup>
     <Reference Include="System" />
     <Reference Include="System.Core" />
@@ -40,17 +48,20 @@
     <Reference Include="System.Windows.Forms" />
     <Reference Include="Microsoft.CSharp" />
     <Reference Include="SolidWorks.Interop.sldworks">
-      <HintPath>C:\Program Files\Dassault Systemes\SOLIDWORKS 3DEXPERIENCE R2026x\SOLIDWORKS\api\redist\SolidWorks.Interop.sldworks.dll</HintPath>
+      <HintPath>$(SwRedistDir)\SolidWorks.Interop.sldworks.dll</HintPath>
+      <SpecificVersion>False</SpecificVersion>
       <EmbedInteropTypes>False</EmbedInteropTypes>
       <Private>True</Private>
     </Reference>
     <Reference Include="SolidWorks.Interop.swconst">
-      <HintPath>C:\Program Files\Dassault Systemes\SOLIDWORKS 3DEXPERIENCE R2026x\SOLIDWORKS\api\redist\SolidWorks.Interop.swconst.dll</HintPath>
+      <HintPath>$(SwRedistDir)\SolidWorks.Interop.swconst.dll</HintPath>
+      <SpecificVersion>False</SpecificVersion>
       <EmbedInteropTypes>False</EmbedInteropTypes>
       <Private>True</Private>
     </Reference>
     <Reference Include="SolidWorks.Interop.swpublished">
-      <HintPath>C:\Program Files\Dassault Systemes\SOLIDWORKS 3DEXPERIENCE R2026x\SOLIDWORKS\api\redist\SolidWorks.Interop.swpublished.dll</HintPath>
+      <HintPath>$(SwRedistDir)\SolidWorks.Interop.swpublished.dll</HintPath>
+      <SpecificVersion>False</SpecificVersion>
       <EmbedInteropTypes>False</EmbedInteropTypes>
       <Private>True</Private>
     </Reference>
