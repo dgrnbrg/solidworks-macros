@@ -2,9 +2,9 @@
   "part_path": "C:\\Users\\dsg12\\OneDrive\\Documents\\heather bookcase.SLDPRT",
   "export_dir": "D:\\cad files\\heather bookcase exports",
   "ignored_files": [
-    "book case front.stl",
+    "Toolpath Preview front.stl",
     "rear fence revised.stl",
-    "book case corner.stl"
+    "Toolpath Preview corner.stl"
   ],
   "backup_dir": "%TEMP%\\sw-aspire-backups",
   "temp_aligned_dir": "%TEMP%\\sw-aspire-aligned",
@@ -173,7 +173,7 @@
   },
   "zones": [
     {
-      "file_name": "Toolpath Preview front.stl",
+      "file_name": "book case front.stl",
       "container_name": "Aspire - Bookcase Front",
       "alignment_mode": "front_face_frame",
       "grain_mode": "auto",
@@ -194,7 +194,7 @@
       ]
     },
     {
-      "file_name": "Toolpath Preview corner.stl",
+      "file_name": "book case corner.stl",
       "container_name": "Aspire - Bookcase Corner",
       "alignment_mode": "angled_corner_face",
       "grain_mode": "auto",

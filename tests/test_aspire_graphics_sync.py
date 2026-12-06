@@ -163,8 +163,12 @@ class TestAspireGraphicsSync(unittest.TestCase):
 
     def test_rear_fence_back_to_back_mirror_math_and_winding(self) -> None:
         cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-        self.assertIn("book case front.stl", cfg["ignored_files"])
+        self.assertIn("Toolpath Preview front.stl", cfg["ignored_files"])
+        self.assertIn("Toolpath Preview corner.stl", cfg["ignored_files"])
         self.assertIn("rear fence revised.stl", cfg["ignored_files"])
+        zones_by_name = {z["container_name"]: z for z in cfg["zones"]}
+        self.assertEqual(zones_by_name["Aspire - Bookcase Front"]["file_name"], "book case front.stl")
+        self.assertEqual(zones_by_name["Aspire - Bookcase Corner"]["file_name"], "book case corner.stl")
         rear_zone = [z for z in cfg["zones"] if z["alignment_mode"] == "rear_fence_top"][0]
         self.assertEqual(rear_zone["file_name"], "Toolpath Preview rear fence.stl")
         self.assertTrue(rear_zone["mirror_back_plane"])

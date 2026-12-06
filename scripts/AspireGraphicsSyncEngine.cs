@@ -1642,7 +1642,7 @@ namespace SolidWorksMacros.AspireSync
                 fm.EnableFeatureTree = false;
                 if (mv != null) mv.EnableGraphicsUpdate = false;
 
-                // 1. Delete existing MeshFeatureContainer features (only matching zone if onlyZone is set, else all)
+                // 1. Identify target containers and clean up orphaned & targeted Bubinga/mesh RenderMaterials
                 HashSet<string> targetContainerNames = null;
                 if (!string.IsNullOrEmpty(onlyZone))
                 {
@@ -1650,6 +1650,12 @@ namespace SolidWorksMacros.AspireSync
                     foreach (ZonePlan zp in plans) targetContainerNames.Add(zp.ContainerName);
                 }
 
+                Dictionary<string, object> texCfg = GetDict(cfg, "texture");
+                Dictionary<string, object> solidCfg = GetDict(cfg, "solid_bubinga");
+                bool applySolid = (onlyZoneSet == null) && GetBool(solidCfg, "enabled", false);
+                report.OrphanedMaterialsDeleted = DeleteBubingaAndMeshRenderMaterials(doc, targetContainerNames, applySolid ? solidCfg : null);
+
+                // 2. Delete existing MeshFeatureContainer features (only matching zone if onlyZone is set, else all)
                 List<IFeature> oldContainers = new List<IFeature>();
                 IFeature f = (IFeature)doc.FirstFeature();
                 while (f != null)
@@ -1684,12 +1690,6 @@ namespace SolidWorksMacros.AspireSync
                     doc.EditRebuild3();
                     report.DeletedContainersCount = oldContainers.Count;
                 }
-
-                // 2. Clean up orphaned & existing Bubinga/mesh RenderMaterials
-                Dictionary<string, object> texCfg = GetDict(cfg, "texture");
-                Dictionary<string, object> solidCfg = GetDict(cfg, "solid_bubinga");
-                bool applySolid = (onlyZoneSet == null) && GetBool(solidCfg, "enabled", false);
-                report.OrphanedMaterialsDeleted = DeleteBubingaAndMeshRenderMaterials(doc, null, applySolid ? solidCfg : null);
 
                 // 3. Write aligned STLs and import each one
                 List<MeshTexturingTarget> meshTargets = new List<MeshTexturingTarget>();
