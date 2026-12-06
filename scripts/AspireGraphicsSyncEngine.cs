@@ -707,6 +707,11 @@ namespace SolidWorksMacros.AspireSync
         public double HeightIn;
         public int CropWidthPx;
         public int CropHeightPx;
+        public double MeanR;
+        public double MeanG;
+        public double MeanB;
+        public double MeanLuma;
+        public double ColLumaSpread;
     }
 
     public static class BubingaPanelChopper
@@ -839,6 +844,7 @@ namespace SolidWorksMacros.AspireSync
                         spec.HeightIn = heightIn;
                         spec.CropWidthPx = cropW;
                         spec.CropHeightPx = cropH;
+                        MeasurePanelTone(vertPath, spec);
                         panels.Add(spec);
                     }
                 }
@@ -891,19 +897,20 @@ namespace SolidWorksMacros.AspireSync
                 }
             }
 
-            // Shuffle pool and pick distinct panels
-            List<PanelStripSpec> chosen = new List<PanelStripSpec>();
-            List<int> idxs = new List<int>();
-            for (int i = 0; i < pool.Count; i++) idxs.Add(i);
-            for (int i = idxs.Count - 1; i > 0; i--)
+            // Select tone-matched boards so paler and darker boards are never mixed together
+            double maxLumaSpread = GetDoubleLocal(texCfg, "max_glue_up_luma_spread", 16.0);
+            double maxToneDist = GetDoubleLocal(texCfg, "max_glue_up_tone_distance", 26.0);
+            double harmonize = GetDoubleLocal(texCfg, "glue_up_tone_harmonize", 0.30);
+            List<PanelStripSpec> chosen = SelectToneMatchedBoards(pool, panelCount, maxLumaSpread, maxToneDist, rng);
+
+            double grpR = 0.0, grpG = 0.0, grpB = 0.0;
+            foreach (PanelStripSpec p in chosen)
             {
-                int j = rng.Next(i + 1);
-                int tmp = idxs[i]; idxs[i] = idxs[j]; idxs[j] = tmp;
+                grpR += p.MeanR; grpG += p.MeanG; grpB += p.MeanB;
             }
-            for (int k = 0; k < panelCount; k++)
-            {
-                chosen.Add(pool[idxs[k % idxs.Count]]);
-            }
+            grpR /= Math.Max(1, chosen.Count);
+            grpG /= Math.Max(1, chosen.Count);
+            grpB /= Math.Max(1, chosen.Count);
 
             double maxBoardLenIn = 0.0;
             foreach (PanelStripSpec p in chosen)
@@ -934,6 +941,7 @@ namespace SolidWorksMacros.AspireSync
                     int colW = (k == chosen.Count - 1) ? (canvasW - xCursor) : (int)Math.Round((double)canvasW / (double)chosen.Count);
                     if (colW < 1) colW = 1;
 
+                    using (ImageAttributes ia = BuildHarmonizeAttributes(ps, grpR, grpG, grpB, harmonize))
                     using (Bitmap stave = new Bitmap(ps.VertImagePath))
                     {
                         int sw = stave.Width;
@@ -946,8 +954,8 @@ namespace SolidWorksMacros.AspireSync
                             int yStart = maxShift > 0 ? rng.Next(maxShift + 1) : 0;
                             g.DrawImage(stave,
                                 new Rectangle(xCursor, 0, colW, canvasH),
-                                new Rectangle(0, yStart, sw, needSrcH),
-                                GraphicsUnit.Pixel);
+                                0, yStart, sw, needSrcH,
+                                GraphicsUnit.Pixel, ia);
                         }
                         else
                         {
@@ -958,15 +966,15 @@ namespace SolidWorksMacros.AspireSync
                             {
                                 g.DrawImage(stave,
                                     new Rectangle(xCursor, 0, colW, dstH1),
-                                    new Rectangle(0, yShift, sw, firstSrcH),
-                                    GraphicsUnit.Pixel);
+                                    0, yShift, sw, firstSrcH,
+                                    GraphicsUnit.Pixel, ia);
                             }
                             if (dstH1 < canvasH && yShift > 0)
                             {
                                 g.DrawImage(stave,
                                     new Rectangle(xCursor, dstH1, colW, canvasH - dstH1),
-                                    new Rectangle(0, 0, sw, yShift),
-                                    GraphicsUnit.Pixel);
+                                    0, 0, sw, yShift,
+                                    GraphicsUnit.Pixel, ia);
                             }
                         }
                     }
@@ -997,6 +1005,167 @@ namespace SolidWorksMacros.AspireSync
             }
 
             return outPath;
+        }
+
+        private static void MeasurePanelTone(string imagePath, PanelStripSpec spec)
+        {
+            using (Bitmap bmp = new Bitmap(imagePath))
+            {
+                int w = bmp.Width;
+                int h = bmp.Height;
+                int cols = 24;
+                int rows = 48;
+                double sumR = 0.0, sumG = 0.0, sumB = 0.0;
+                double[] colLuma = new double[cols];
+                int total = 0;
+                for (int c = 0; c < cols; c++)
+                {
+                    int x = Math.Max(0, Math.Min(w - 1, (int)((c + 0.5) * w / cols)));
+                    double cSum = 0.0;
+                    for (int r = 0; r < rows; r++)
+                    {
+                        int y = Math.Max(0, Math.Min(h - 1, (int)((r + 0.5) * h / rows)));
+                        Color px = bmp.GetPixel(x, y);
+                        sumR += px.R; sumG += px.G; sumB += px.B;
+                        cSum += 0.299 * px.R + 0.587 * px.G + 0.114 * px.B;
+                        total++;
+                    }
+                    colLuma[c] = cSum / rows;
+                }
+                spec.MeanR = sumR / Math.Max(1, total);
+                spec.MeanG = sumG / Math.Max(1, total);
+                spec.MeanB = sumB / Math.Max(1, total);
+                spec.MeanLuma = 0.299 * spec.MeanR + 0.587 * spec.MeanG + 0.114 * spec.MeanB;
+                Array.Sort(colLuma);
+                int loIdx = Math.Max(0, (int)(cols * 0.1));
+                int hiIdx = Math.Min(cols - 1, (int)(cols * 0.9));
+                spec.ColLumaSpread = colLuma[hiIdx] - colLuma[loIdx];
+            }
+        }
+
+        private static double ComputeToneDistance(PanelStripSpec a, PanelStripSpec b)
+        {
+            double dl = a.MeanLuma - b.MeanLuma;
+            double dr = a.MeanR - b.MeanR;
+            double dg = a.MeanG - b.MeanG;
+            double db = a.MeanB - b.MeanB;
+            return Math.Sqrt(2.0 * dl * dl + 0.5 * (dr * dr + dg * dg + db * db));
+        }
+
+        private static List<PanelStripSpec> SelectToneMatchedBoards(
+            List<PanelStripSpec> pool,
+            int panelCount,
+            double maxLumaSpread,
+            double maxToneDist,
+            Random rng)
+        {
+            List<PanelStripSpec> uniform = new List<PanelStripSpec>();
+            foreach (PanelStripSpec p in pool)
+            {
+                if (p.ColLumaSpread <= 48.0) uniform.Add(p);
+            }
+            List<PanelStripSpec> work = (uniform.Count >= panelCount) ? uniform : new List<PanelStripSpec>(pool);
+            if (work.Count <= panelCount)
+            {
+                List<PanelStripSpec> small = new List<PanelStripSpec>(work);
+                while (small.Count < panelCount) small.Add(work[small.Count % work.Count]);
+                return small;
+            }
+
+            List<List<PanelStripSpec>> validGroups = new List<List<PanelStripSpec>>();
+            List<List<PanelStripSpec>> allGroups = new List<List<PanelStripSpec>>();
+            List<double> allScores = new List<double>();
+
+            for (int aIdx = 0; aIdx < work.Count; aIdx++)
+            {
+                PanelStripSpec anchor = work[aIdx];
+                List<PanelStripSpec> others = new List<PanelStripSpec>();
+                for (int j = 0; j < work.Count; j++)
+                {
+                    if (j != aIdx) others.Add(work[j]);
+                }
+                others.Sort(delegate(PanelStripSpec x, PanelStripSpec y)
+                {
+                    return ComputeToneDistance(anchor, x).CompareTo(ComputeToneDistance(anchor, y));
+                });
+
+                List<PanelStripSpec> grp = new List<PanelStripSpec>(panelCount);
+                grp.Add(anchor);
+                for (int k = 0; k < panelCount - 1; k++) grp.Add(others[k]);
+
+                double minL = double.MaxValue, maxL = double.MinValue, maxDist = 0.0;
+                for (int i = 0; i < grp.Count; i++)
+                {
+                    if (grp[i].MeanLuma < minL) minL = grp[i].MeanLuma;
+                    if (grp[i].MeanLuma > maxL) maxL = grp[i].MeanLuma;
+                    for (int j = i + 1; j < grp.Count; j++)
+                    {
+                        double d = ComputeToneDistance(grp[i], grp[j]);
+                        if (d > maxDist) maxDist = d;
+                    }
+                }
+                double lumaSpread = maxL - minL;
+                allGroups.Add(grp);
+                allScores.Add(maxDist + lumaSpread);
+                if (lumaSpread <= maxLumaSpread && maxDist <= maxToneDist)
+                {
+                    validGroups.Add(grp);
+                }
+            }
+
+            List<PanelStripSpec> picked;
+            if (validGroups.Count > 0)
+            {
+                picked = validGroups[rng.Next(validGroups.Count)];
+            }
+            else
+            {
+                int[] order = new int[allGroups.Count];
+                for (int i = 0; i < order.Length; i++) order[i] = i;
+                Array.Sort(order, delegate(int x, int y) { return allScores[x].CompareTo(allScores[y]); });
+                int pickTop = Math.Min(2, order.Length);
+                picked = allGroups[order[rng.Next(pickTop)]];
+            }
+
+            // Shuffle board order within the tone-matched group
+            List<PanelStripSpec> result = new List<PanelStripSpec>(picked);
+            for (int i = result.Count - 1; i > 0; i--)
+            {
+                int j = rng.Next(i + 1);
+                PanelStripSpec tmp = result[i]; result[i] = result[j]; result[j] = tmp;
+            }
+            return result;
+        }
+
+        private static ImageAttributes BuildHarmonizeAttributes(
+            PanelStripSpec ps,
+            double grpR,
+            double grpG,
+            double grpB,
+            double harmonize)
+        {
+            ImageAttributes ia = new ImageAttributes();
+            if (harmonize <= 0.0 || ps.MeanR <= 1.0 || ps.MeanG <= 1.0 || ps.MeanB <= 1.0) return ia;
+
+            float gR = ClampGain((float)(1.0 + harmonize * (grpR / ps.MeanR - 1.0)), 0.85f, 1.15f);
+            float gG = ClampGain((float)(1.0 + harmonize * (grpG / ps.MeanG - 1.0)), 0.85f, 1.15f);
+            float gB = ClampGain((float)(1.0 + harmonize * (grpB / ps.MeanB - 1.0)), 0.85f, 1.15f);
+            ColorMatrix cm = new ColorMatrix(new float[][] {
+                new float[] { gR, 0,  0,  0, 0 },
+                new float[] { 0,  gG, 0,  0, 0 },
+                new float[] { 0,  0,  gB, 0, 0 },
+                new float[] { 0,  0,  0,  1, 0 },
+                new float[] { 0,  0,  0,  0, 1 }
+            });
+            ia.SetColorMatrix(cm, ColorMatrixFlag.Default, ColorAdjustType.Bitmap);
+            return ia;
+        }
+
+        private static float ClampGain(float val, float minVal, float maxVal)
+        {
+            if (val < minVal) return minVal;
+            if (val > maxVal) return maxVal;
+            return val;
         }
 
         private static List<int[]> DetectPanelRangesAuto(Bitmap bmp)

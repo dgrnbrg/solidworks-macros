@@ -355,6 +355,52 @@ class TestAspireGraphicsSync(unittest.TestCase):
         self.assertTrue(skill_text.startswith("---\nname: aspire-graphics-sync\ndescription:"))
         self.assertIn("RunFromJson", skill_text)
 
+    def test_glue_up_tone_matching_rejects_pale_and_dark_mix(self) -> None:
+        import random
+
+        cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        tex = cfg["texture"]
+        max_luma_spread = float(tex["max_glue_up_luma_spread"])
+        max_tone_dist = float(tex["max_glue_up_tone_distance"])
+        self.assertLessEqual(max_luma_spread, 16.0)
+        self.assertGreater(float(tex["glue_up_tone_harmonize"]), 0.0)
+
+        # Actual measured (R, G, B, luma) of the 8 full-width long boards from sheet 3
+        boards = [
+            (119.4, 50.1, 42.5, 70.0),
+            (192.4, 93.0, 76.7, 120.9),
+            (86.9, 28.0, 31.8, 46.0),
+            (142.9, 62.9, 49.3, 85.3),
+            (106.5, 44.6, 53.8, 64.1),
+            (171.2, 83.4, 70.4, 108.2),
+            (100.9, 39.7, 48.8, 59.0),
+            (131.1, 58.0, 47.4, 78.7),
+        ]
+
+        def tone_dist(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
+            return math.sqrt(
+                2.0 * (a[3] - b[3]) ** 2
+                + 0.5 * ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2)
+            )
+
+        valid_groups = []
+        for idx, anchor in enumerate(boards):
+            others = sorted([b for j, b in enumerate(boards) if j != idx], key=lambda b: tone_dist(anchor, b))
+            grp = [anchor, others[0], others[1]]
+            spread = max(b[3] for b in grp) - min(b[3] for b in grp)
+            pair_d = max(tone_dist(grp[i], grp[j]) for i in range(3) for j in range(i + 1, 3))
+            if spread <= max_luma_spread and pair_d <= max_tone_dist:
+                valid_groups.append(grp)
+
+        self.assertGreater(len(valid_groups), 0)
+        rng = random.Random(123)
+        for _ in range(50):
+            picked = rng.choice(valid_groups)
+            lumas = [b[3] for b in picked]
+            self.assertLessEqual(max(lumas) - min(lumas), max_luma_spread)
+            # Pale (108..121) and dark (46..70) must never appear in the same glue-up
+            self.assertFalse(min(lumas) <= 70.0 and max(lumas) >= 108.0)
+
 
 if __name__ == "__main__":
     unittest.main()
