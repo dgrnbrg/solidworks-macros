@@ -22,9 +22,12 @@
     "panel_output_dir": "D:\\cad files\\heather bookcase exports\\bubinga_panels",
     "panel_min_width_in": 4.0,
     "panel_max_width_in": 6.0,
-    "max_glue_up_luma_spread": 16.0,
-    "max_glue_up_tone_distance": 26.0,
-    "glue_up_tone_harmonize": 0.30,
+    "glue_up_luma_min": 56.0,
+    "glue_up_luma_max": 96.0,
+    "max_glue_up_col_spread": 35.0,
+    "max_glue_up_luma_spread": 15.0,
+    "max_glue_up_tone_distance": 24.0,
+    "glue_up_tone_harmonize": 0.40,
     "random_seed": null,
     "panel_sheets": [
       {

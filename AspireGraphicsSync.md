@@ -103,8 +103,8 @@ Unmapped `.stl` files in `export_dir` are flagged as `NEEDS_AGENT_REVIEW` unless
 ### 2. Multi-Panel Texture Sheets & Legacy Fallback (`texture`)
 
 * **`mode`**: `"panel_strips"` (default) or `"legacy_single"` (reverts to `legacy_texture_path` / `bubinga-1000x500-1.jpg`).
-* **`panel_output_dir`**: Persistent folder on disk (`D:\cad files\heather bookcase exports\bubinga_panels`) where chopped `_vert.jpg`, `_horiz.jpg`, and `glueup_*.jpg` files are stored. **Never** use `%TEMP%` because SOLIDWORKS links external texture `.jpg` files on reopen.
-* **`max_glue_up_luma_spread`** (`16.0`), **`max_glue_up_tone_distance`** (`26.0`), **`glue_up_tone_harmonize`** (`0.30`): Ensures every 2–3 board glue-up picks boards from the same tone cluster (never mixing pale and dark boards together) with subtle flitch harmonization.
+* **`panel_output_dir`**: Persistent folder on disk (`D:\cad files\heather bookcase exports\bubinga_panels`) where chopped `_vert.jpg`, `_horiz.jpg`, and cache-busted `glueup_<slug>_<stamp>.jpg` files are stored. **Never** use `%TEMP%` because SOLIDWORKS links external texture `.jpg` files on reopen.
+* **`glue_up_luma_min`** (`56.0`), **`glue_up_luma_max`** (`96.0`), **`max_glue_up_col_spread`** (`35.0`), **`max_glue_up_luma_spread`** (`15.0`), **`max_glue_up_tone_distance`** (`24.0`), **`glue_up_tone_harmonize`** (`0.40`): Restricts glue-ups to uniform Bubinga heartwood boards from the same tone cluster with subtle flitch harmonization.
 * **`panel_sheets[]`**:
   * `file_name`: Sheet image inside `export_dir` (or absolute path).
   * `dpi_px_per_in`, `min_width_in`, `max_width_in`: Real-world scaling bounds (`4.0"–6.0"` for full boards; `1.9"–6.0"` on `bubinga panels texture long 3.jpg` so narrow `2"` rails/stiles also get unstretched full-length strips).

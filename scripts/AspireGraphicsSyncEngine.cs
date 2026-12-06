@@ -881,7 +881,7 @@ namespace SolidWorksMacros.AspireSync
             List<PanelStripSpec> pool = new List<PanelStripSpec>();
             foreach (PanelStripSpec p in fullWidth)
             {
-                if (p.HeightIn >= targetLengthIn * 0.95) pool.Add(p);
+                if (p.HeightIn >= targetLengthIn * 0.99) pool.Add(p);
             }
             if (pool.Count < panelCount)
             {
@@ -897,11 +897,14 @@ namespace SolidWorksMacros.AspireSync
                 }
             }
 
-            // Select tone-matched boards so paler and darker boards are never mixed together
-            double maxLumaSpread = GetDoubleLocal(texCfg, "max_glue_up_luma_spread", 16.0);
-            double maxToneDist = GetDoubleLocal(texCfg, "max_glue_up_tone_distance", 26.0);
-            double harmonize = GetDoubleLocal(texCfg, "glue_up_tone_harmonize", 0.30);
-            List<PanelStripSpec> chosen = SelectToneMatchedBoards(pool, panelCount, maxLumaSpread, maxToneDist, rng);
+            // Select tone-matched heartwood boards so paler and darker boards are never mixed together
+            double minLuma = GetDoubleLocal(texCfg, "glue_up_luma_min", 56.0);
+            double maxLuma = GetDoubleLocal(texCfg, "glue_up_luma_max", 96.0);
+            double maxColSpread = GetDoubleLocal(texCfg, "max_glue_up_col_spread", 35.0);
+            double maxLumaSpread = GetDoubleLocal(texCfg, "max_glue_up_luma_spread", 15.0);
+            double maxToneDist = GetDoubleLocal(texCfg, "max_glue_up_tone_distance", 24.0);
+            double harmonize = GetDoubleLocal(texCfg, "glue_up_tone_harmonize", 0.40);
+            List<PanelStripSpec> chosen = SelectToneMatchedBoards(pool, panelCount, minLuma, maxLuma, maxColSpread, maxLumaSpread, maxToneDist, rng);
 
             double grpR = 0.0, grpG = 0.0, grpB = 0.0;
             foreach (PanelStripSpec p in chosen)
@@ -925,7 +928,19 @@ namespace SolidWorksMacros.AspireSync
             int canvasH = Math.Max(256, (int)Math.Round(compLenIn * pxPerIn));
             int canvasW = Math.Max(128, (int)Math.Round(compWidIn * pxPerIn));
 
-            string outPath = Path.Combine(outDir, "glueup_" + slug + ".jpg");
+            // Clean up any previous glueup_<slug>*.jpg and write with a unique stamp to bust SOLIDWORKS's path-keyed texture cache
+            try
+            {
+                string legacyOut = Path.Combine(outDir, "glueup_" + slug + ".jpg");
+                if (File.Exists(legacyOut)) File.Delete(legacyOut);
+                foreach (string oldFile in Directory.GetFiles(outDir, "glueup_" + slug + "_*.jpg"))
+                {
+                    try { File.Delete(oldFile); } catch { }
+                }
+            }
+            catch { }
+            string stamp = Guid.NewGuid().ToString("N").Substring(0, 8);
+            string outPath = Path.Combine(outDir, "glueup_" + slug + "_" + stamp + ".jpg");
             ImageCodecInfo jpegCodec = FindJpegCodec();
 
             using (Bitmap canvas = new Bitmap(canvasW, canvasH, PixelFormat.Format24bppRgb))
@@ -946,10 +961,10 @@ namespace SolidWorksMacros.AspireSync
                     {
                         int sw = stave.Width;
                         int sh = stave.Height;
-                        if (ps.HeightIn >= compLenIn * 0.99)
+                        if (ps.HeightIn >= compLenIn * 0.80)
                         {
-                            // Continuous slice from the long stave with zero artificial horizontal butt-joint seam
-                            int needSrcH = Math.Max(16, Math.Min(sh, (int)Math.Round((double)sh * (compLenIn / ps.HeightIn))));
+                            // Continuous slice from the stave with zero artificial horizontal butt-joint seam
+                            int needSrcH = Math.Max(16, Math.Min(sh, (int)Math.Round((double)sh * Math.Min(1.0, compLenIn / ps.HeightIn))));
                             int maxShift = Math.Max(0, sh - needSrcH);
                             int yStart = maxShift > 0 ? rng.Next(maxShift + 1) : 0;
                             g.DrawImage(stave,
@@ -1055,14 +1070,32 @@ namespace SolidWorksMacros.AspireSync
         private static List<PanelStripSpec> SelectToneMatchedBoards(
             List<PanelStripSpec> pool,
             int panelCount,
+            double minLuma,
+            double maxLuma,
+            double maxColSpread,
             double maxLumaSpread,
             double maxToneDist,
             Random rng)
         {
-            List<PanelStripSpec> uniform = new List<PanelStripSpec>();
+            List<PanelStripSpec> heartwoodUniform = new List<PanelStripSpec>();
             foreach (PanelStripSpec p in pool)
             {
-                if (p.ColLumaSpread <= 48.0) uniform.Add(p);
+                if (p.ColLumaSpread <= maxColSpread && p.MeanLuma >= minLuma && p.MeanLuma <= maxLuma)
+                {
+                    heartwoodUniform.Add(p);
+                }
+            }
+            List<PanelStripSpec> uniform = new List<PanelStripSpec>();
+            if (heartwoodUniform.Count >= panelCount)
+            {
+                uniform = heartwoodUniform;
+            }
+            else
+            {
+                foreach (PanelStripSpec p in pool)
+                {
+                    if (p.ColLumaSpread <= 48.0) uniform.Add(p);
+                }
             }
             List<PanelStripSpec> work = (uniform.Count >= panelCount) ? uniform : new List<PanelStripSpec>(pool);
             if (work.Count <= panelCount)
@@ -1422,7 +1455,7 @@ namespace SolidWorksMacros.AspireSync
                 bool applySolid = (onlyZoneSet == null) && GetBool(solidCfg, "enabled", false);
                 report.OrphanedMaterialsDeleted = DeleteBubingaAndMeshRenderMaterials(doc, onlyZoneSet == null ? null : targetContainers, applySolid ? solidCfg : null);
                 ApplyAllBubingaAppearances(doc, part, texCfg, solidCfg, exportDir, meshTargets, applySolid, textureModeOverride, randomSeedOverride, report);
-                doc.EditRebuild3();
+                doc.GraphicsRedraw2();
                 report.GraphicsBodies = GraphicsBoundingBoxInspector.Inspect(doc);
 
                 if (saveAfter)

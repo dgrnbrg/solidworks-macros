@@ -360,9 +360,12 @@ class TestAspireGraphicsSync(unittest.TestCase):
 
         cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
         tex = cfg["texture"]
+        min_luma = float(tex["glue_up_luma_min"])
+        max_luma = float(tex["glue_up_luma_max"])
         max_luma_spread = float(tex["max_glue_up_luma_spread"])
         max_tone_dist = float(tex["max_glue_up_tone_distance"])
-        self.assertLessEqual(max_luma_spread, 16.0)
+        self.assertEqual((min_luma, max_luma), (56.0, 96.0))
+        self.assertLessEqual(max_luma_spread, 15.0)
         self.assertGreater(float(tex["glue_up_tone_harmonize"]), 0.0)
 
         # Actual measured (R, G, B, luma) of the 8 full-width long boards from sheet 3
@@ -376,6 +379,7 @@ class TestAspireGraphicsSync(unittest.TestCase):
             (100.9, 39.7, 48.8, 59.0),
             (131.1, 58.0, 47.4, 78.7),
         ]
+        heartwood = [b for b in boards if min_luma <= b[3] <= max_luma]
 
         def tone_dist(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
             return math.sqrt(
@@ -384,8 +388,8 @@ class TestAspireGraphicsSync(unittest.TestCase):
             )
 
         valid_groups = []
-        for idx, anchor in enumerate(boards):
-            others = sorted([b for j, b in enumerate(boards) if j != idx], key=lambda b: tone_dist(anchor, b))
+        for idx, anchor in enumerate(heartwood):
+            others = sorted([b for j, b in enumerate(heartwood) if j != idx], key=lambda b: tone_dist(anchor, b))
             grp = [anchor, others[0], others[1]]
             spread = max(b[3] for b in grp) - min(b[3] for b in grp)
             pair_d = max(tone_dist(grp[i], grp[j]) for i in range(3) for j in range(i + 1, 3))
@@ -398,8 +402,8 @@ class TestAspireGraphicsSync(unittest.TestCase):
             picked = rng.choice(valid_groups)
             lumas = [b[3] for b in picked]
             self.assertLessEqual(max(lumas) - min(lumas), max_luma_spread)
-            # Pale (108..121) and dark (46..70) must never appear in the same glue-up
-            self.assertFalse(min(lumas) <= 70.0 and max(lumas) >= 108.0)
+            self.assertGreaterEqual(min(lumas), min_luma)
+            self.assertLessEqual(max(lumas), max_luma)
 
 
 if __name__ == "__main__":

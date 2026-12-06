@@ -85,4 +85,4 @@ Automates Vectric Aspire `.stl` Graphics Body import, live B-Rep datum alignment
 - **Adding Texture Sheets**:
   - Store chopped/glue-up `.jpg` files in persistent `panel_output_dir` (never `%TEMP%`).
   - For straight vertical glue-seam detection on multi-board sheets, score columns across multiple Y bands (e.g., 3rd-lowest gradient across 8 bands) so curved wood grain streaks are ignored.
-  - Glue-ups use `SelectToneMatchedBoards` (`max_glue_up_luma_spread: 16.0`, `max_glue_up_tone_distance: 26.0`, `glue_up_tone_harmonize: 0.30`) so paler and darker boards are never mixed in the same glue-up.
+  - Glue-ups use `SelectToneMatchedBoards` (`glue_up_luma_min: 56.0`, `glue_up_luma_max: 96.0`, `max_glue_up_luma_spread: 15.0`, `max_glue_up_tone_distance: 24.0`, `glue_up_tone_harmonize: 0.40`) and write cache-busted `glueup_<slug>_<stamp>.jpg` files (cleaning up previous `glueup_<slug>*.jpg`) because SOLIDWORKS caches decoded textures by exact `TextureFilename` path.
