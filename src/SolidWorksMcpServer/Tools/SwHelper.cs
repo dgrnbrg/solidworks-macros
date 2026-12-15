@@ -3250,6 +3250,7 @@ namespace SolidWorksMcpServer.Tools
         {
             doc = doc ?? _ctxModel;
             if (doc == null) return false;
+            try { doc.ClearSelection2(true); } catch { }
             int errs = 0, warns = 0;
             return doc.Save3((int)swSaveAsOptions_e.swSaveAsOptions_Silent, ref errs, ref warns);
         }

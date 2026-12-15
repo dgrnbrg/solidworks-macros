@@ -46,8 +46,10 @@ namespace SolidWorksMcpServer.Core
                 Dictionary<string, object> parsed = JsonHelper.DeserializeDict(pingJson);
                 return JsonHelper.GetBool(parsed, "ok", false);
             }
-            catch
+            catch (Exception ex)
             {
+                if (SwConnectionManager.IsRpcDisconnectOrServerCrash(ex, out _, out _))
+                    throw;
                 return false;
             }
         }
@@ -167,6 +169,8 @@ namespace SolidWorksMcpServer.Core
             }
             catch (Exception ex)
             {
+                if (SwConnectionManager.IsRpcDisconnectOrServerCrash(ex, out _, out _))
+                    throw;
                 fallbackReason = "Trampoline ExecuteInProcess COM call failed: " + ex.Message;
                 return false;
             }

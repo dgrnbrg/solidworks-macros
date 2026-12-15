@@ -623,13 +623,20 @@ namespace SolidWorksMcpServer.Tools
                     {
                         using (useUiSuppress ? SwHelper.SuppressUiUpdates(model, suppressTree) : null)
                         {
+                            IPartDoc swPart = model as IPartDoc;
+                            IAssemblyDoc swAssy = model as IAssemblyDoc;
+                            IDrawingDoc swDraw = model as IDrawingDoc;
+                            if (model != null && swPart == null && swAssy == null && swDraw == null)
+                            {
+                                SwConnectionManager.ThrowIfSolidWorksExitedOrDisconnected(app, "sw_execute_csharp");
+                            }
                             return mi.Invoke(null, new object[]
                             {
                                 app,
                                 model,
-                                model as IPartDoc,
-                                model as IAssemblyDoc,
-                                model as IDrawingDoc,
+                                swPart,
+                                swAssy,
+                                swDraw,
                                 logFn
                             });
                         }
@@ -663,75 +670,80 @@ namespace SolidWorksMcpServer.Tools
             };
 
             string targetDocArg = JsonHelper.GetString(args, "target_doc", string.Empty);
-            if (app != null && peBytes != null && peBytes.Length > 0 && TrampolineBridge.IsTrampolineAvailable(app))
-            {
-                if (TrampolineBridge.TryExecuteInProcess(
-                    app,
-                    cacheKey,
-                    peBytes,
-                    pdbBytes,
-                    targetDocArg,
-                    undoName,
-                    useUndo,
-                    rollback,
-                    out string trampJson,
-                    out string fallbackReason))
-                {
-                    Dictionary<string, object> trampRes = JsonHelper.DeserializeDict(trampJson);
-                    bool trampOk = JsonHelper.GetBool(trampRes, "ok", false);
-                    List<string> trampLogs = new List<string>(logs);
-                    foreach (string tl in JsonHelper.GetStringList(trampRes, "logs"))
-                        trampLogs.Add(tl);
-
-                    if (trampOk)
-                    {
-                        trampRes.TryGetValue("result", out object tResult);
-                        Dictionary<string, object> tPayload = new Dictionary<string, object>
-                        {
-                            { "compiled", true },
-                            { "executed", true },
-                            { "execution_layer", "trampoline" },
-                            { "compiler", compilerKind },
-                            { "cache_hit", cacheHit },
-                            { "result", tResult },
-                            { "logs", trampLogs }
-                        };
-                        return PostEditPipeline.Apply(swMgr, model, args, tPayload, defaultReturnSummary: false, isError: false);
-                    }
-
-                    string trampErr = JsonHelper.GetString(trampRes, "error", "Trampoline execution failed.");
-                    string trampExType = JsonHelper.GetString(trampRes, "exception_type", string.Empty);
-                    bool isInteropBindingFailure =
-                        string.Equals(trampExType, "System.IO.FileLoadException", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(trampExType, "System.IO.FileNotFoundException", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(trampExType, "System.BadImageFormatException", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(trampExType, "System.TypeLoadException", StringComparison.OrdinalIgnoreCase) ||
-                        trampErr.IndexOf("Could not load file or assembly 'SolidWorks.Interop", StringComparison.OrdinalIgnoreCase) >= 0;
-
-                    if (isInteropBindingFailure)
-                    {
-                        logs.Add("WARNING: Trampoline Layer B hit interop binding error (" + trampExType + ": " + trampErr + "); falling back to out-of-process Layer A.");
-                    }
-                    else
-                    {
-                        return McpToolResult.JsonText(new
-                        {
-                            compiled = true,
-                            executed = false,
-                            execution_layer = "trampoline",
-                            compiler = compilerKind,
-                            cache_hit = cacheHit,
-                            error = trampErr,
-                            exception_type = trampExType,
-                            details = JsonHelper.GetString(trampRes, "stack_trace"),
-                            logs = trampLogs
-                        }, isError: true);
-                    }
-                }
-            }
 
             try
             {
+                if (app != null && peBytes != null && peBytes.Length > 0 && TrampolineBridge.IsTrampolineAvailable(app))
+                {
+                    if (TrampolineBridge.TryExecuteInProcess(
+                        app,
+                        cacheKey,
+                        peBytes,
+                        pdbBytes,
+                        targetDocArg,
+                        undoName,
+                        useUndo,
+                        rollback,
+                        out string trampJson,
+                        out string fallbackReason))
+                    {
+                        Dictionary<string, object> trampRes = JsonHelper.DeserializeDict(trampJson);
+                        bool trampOk = JsonHelper.GetBool(trampRes, "ok", false);
+                        List<string> trampLogs = new List<string>(logs);
+                        foreach (string tl in JsonHelper.GetStringList(trampRes, "logs"))
+                            trampLogs.Add(tl);
+
+                        if (trampOk)
+                        {
+                            trampRes.TryGetValue("result", out object tResult);
+                            Dictionary<string, object> tPayload = new Dictionary<string, object>
+                            {
+                                { "compiled", true },
+                                { "executed", true },
+                                { "execution_layer", "trampoline" },
+                                { "compiler", compilerKind },
+                                { "cache_hit", cacheHit },
+                                { "result", tResult },
+                                { "logs", trampLogs }
+                            };
+                            return PostEditPipeline.Apply(swMgr, model, args, tPayload, defaultReturnSummary: false, isError: false);
+                        }
+
+                        string trampErr = JsonHelper.GetString(trampRes, "error", "Trampoline execution failed.");
+                        string trampExType = JsonHelper.GetString(trampRes, "exception_type", string.Empty);
+                        bool isInteropBindingFailure =
+                            string.Equals(trampExType, "System.IO.FileLoadException", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(trampExType, "System.IO.FileNotFoundException", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(trampExType, "System.BadImageFormatException", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(trampExType, "System.TypeLoadException", StringComparison.OrdinalIgnoreCase) ||
+                            trampErr.IndexOf("Could not load file or assembly 'SolidWorks.Interop", StringComparison.OrdinalIgnoreCase) >= 0;
+
+                        if (isInteropBindingFailure)
+                        {
+                            logs.Add("WARNING: Trampoline Layer B hit interop binding error (" + trampExType + ": " + trampErr + "); falling back to out-of-process Layer A.");
+                        }
+                        else
+                        {
+                            return McpToolResult.JsonText(new
+                            {
+                                compiled = true,
+                                executed = false,
+                                execution_layer = "trampoline",
+                                compiler = compilerKind,
+                                cache_hit = cacheHit,
+                                error = trampErr,
+                                exception_type = trampExType,
+                                details = JsonHelper.GetString(trampRes, "stack_trace"),
+                                logs = trampLogs
+                            }, isError: true);
+                        }
+                    }
+                    else if (!string.IsNullOrWhiteSpace(fallbackReason))
+                    {
+                        logs.Add("Trampoline fallback to Layer A: " + fallbackReason);
+                    }
+                }
+
                 object result = useUndo && model != null
                     ? swMgr.ExecuteInUndoTransaction(model, undoName, rollback, invoke)
                     : invoke();

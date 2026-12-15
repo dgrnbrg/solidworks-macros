@@ -1856,6 +1856,41 @@ return new {{
             if Path(r"C:\Program Files\Dassault Systemes\SOLIDWORKS 3DEXPERIENCE R2027x\SOLIDWORKS\api\redist\SolidWorks.Interop.sldworks.dll").is_file():
                 self.assertEqual(res["interopMajor"], 35)
 
+    def test_trampoline_rpc_crash_propagation_and_post_edit_save_guard(self) -> None:
+        tramp_cs = (REPO_ROOT / "src" / "SolidWorksMcpServer" / "Core" / "TrampolineBridge.cs").read_text(encoding="utf-8")
+        dyn_cs = (REPO_ROOT / "src" / "SolidWorksMcpServer" / "Tools" / "DynamicCSharpTool.cs").read_text(encoding="utf-8")
+        post_cs = (REPO_ROOT / "src" / "SolidWorksMcpServer" / "Core" / "PostEditPipeline.cs").read_text(encoding="utf-8")
+        conn_cs = (REPO_ROOT / "src" / "SolidWorksMcpServer" / "Core" / "SwConnectionManager.cs").read_text(encoding="utf-8")
+        helper_cs = (REPO_ROOT / "src" / "SolidWorksMcpServer" / "Tools" / "SwHelper.cs").read_text(encoding="utf-8")
+
+        # TrampolineBridge must never swallow RPC disconnect/crash exceptions (0x800706BA/0x800706BE)
+        self.assertGreaterEqual(
+            tramp_cs.count("SwConnectionManager.IsRpcDisconnectOrServerCrash(ex, out _, out _)"),
+            2,
+            "TrampolineBridge must rethrow RPC disconnect/server crash exceptions in both IsTrampolineAvailable and TryExecuteInProcess",
+        )
+
+        # DynamicCSharpTool must wrap Trampoline + PostEditPipeline.Apply inside the crash-journaling try/catch and log fallbackReason
+        try_idx = dyn_cs.find("try\n            {\n                if (app != null && peBytes != null && peBytes.Length > 0 && TrampolineBridge.IsTrampolineAvailable(app))")
+        if try_idx < 0:
+            try_idx = dyn_cs.find("try\r\n            {\r\n                if (app != null && peBytes != null && peBytes.Length > 0 && TrampolineBridge.IsTrampolineAvailable(app))")
+        self.assertGreater(try_idx, 0, "Trampoline execution and its PostEditPipeline.Apply must sit inside the crash-journaling try/catch block")
+        self.assertIn("Trampoline fallback to Layer A:", dyn_cs)
+        self.assertIn("if (model != null && swPart == null && swAssy == null && swDraw == null)", dyn_cs)
+
+        # PostEditPipeline.SaveQuiet & SwHelper.SaveSilent must clear selections and guard Save3 with RunWithModalGuard
+        self.assertIn("doc.ClearSelection2(true);", post_cs)
+        self.assertIn("SwConnectionManager.RunWithModalGuard(app, doSave)", post_cs)
+        save_silent_idx = helper_cs.find("public static bool SaveSilent(")
+        self.assertGreater(save_silent_idx, 0)
+        self.assertIn("doc.ClearSelection2(true);", helper_cs[save_silent_idx:save_silent_idx + 400])
+
+        # RunWithModalGuard must fail fast on RPC disconnect instead of swallowing dead-COM preference errors
+        guard_idx = conn_cs.find("public static T RunWithModalGuard<T>(")
+        self.assertGreater(guard_idx, 0)
+        guard_body = conn_cs[guard_idx:guard_idx + 1800]
+        self.assertIn("if (IsRpcDisconnectOrServerCrash(ex, out _, out _))", guard_body)
+
 
 if __name__ == "__main__":
     unittest.main()

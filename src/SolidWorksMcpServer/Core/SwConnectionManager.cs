@@ -863,7 +863,11 @@ namespace SolidWorksMcpServer.Core
                     if (!prevExtRef)
                         app.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swExtRefNoPromptOrSave, true);
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    if (IsRpcDisconnectOrServerCrash(ex, out _, out _))
+                        throw;
+                }
 
                 try
                 {

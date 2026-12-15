@@ -45,7 +45,7 @@ namespace SolidWorksMcpServer.Core
 
             if (doc != null && saveAfter)
             {
-                payload["save_result"] = SaveQuiet(doc);
+                payload["save_result"] = SaveQuiet(swMgr, doc);
             }
 
             if (doc != null && returnSummary)
@@ -154,7 +154,7 @@ namespace SolidWorksMcpServer.Core
             };
         }
 
-        private static Dictionary<string, object> SaveQuiet(IModelDoc2 doc)
+        private static Dictionary<string, object> SaveQuiet(SwConnectionManager swMgr, IModelDoc2 doc)
         {
             string path = doc.GetPathName();
             if (string.IsNullOrWhiteSpace(path))
@@ -168,7 +168,23 @@ namespace SolidWorksMcpServer.Core
 
             int errs = 0;
             int warns = 0;
-            bool ok = doc.Save3((int)swSaveAsOptions_e.swSaveAsOptions_Silent, ref errs, ref warns);
+            bool ok = false;
+            ISldWorks app = null;
+            if (swMgr != null)
+            {
+                try { swMgr.TryAttachOnly(out app); } catch { app = null; }
+            }
+
+            Func<bool> doSave = () =>
+            {
+                try { doc.ClearSelection2(true); } catch { }
+                return doc.Save3((int)swSaveAsOptions_e.swSaveAsOptions_Silent, ref errs, ref warns);
+            };
+
+            ok = app != null
+                ? SwConnectionManager.RunWithModalGuard(app, doSave)
+                : doSave();
+
             Dictionary<string, object> result = new Dictionary<string, object>
             {
                 { "ok", ok && errs == 0 },
