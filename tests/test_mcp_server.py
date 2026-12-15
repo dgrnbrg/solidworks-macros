@@ -1878,12 +1878,19 @@ return new {{
         self.assertIn("Trampoline fallback to Layer A:", dyn_cs)
         self.assertIn("if (model != null && swPart == null && swAssy == null && swDraw == null)", dyn_cs)
 
-        # PostEditPipeline.SaveQuiet & SwHelper.SaveSilent must clear selections and guard Save3 with RunWithModalGuard
+        # PostEditPipeline.SaveQuiet & SwHelper.SaveSilent must clear selections and guard Save3 without masking control bars
         self.assertIn("doc.ClearSelection2(true);", post_cs)
-        self.assertIn("SwConnectionManager.RunWithModalGuard(app, doSave)", post_cs)
+        self.assertIn("SwConnectionManager.RunWithModalGuard(app, doSave, maskControlBars: false)", post_cs)
         save_silent_idx = helper_cs.find("public static bool SaveSilent(")
         self.assertGreater(save_silent_idx, 0)
         self.assertIn("doc.ClearSelection2(true);", helper_cs[save_silent_idx:save_silent_idx + 400])
+
+        # Main frame visibility & Taskbar restore invariants
+        self.assertIn("if (!IsSolidWorks2027OrNewer(app))", conn_cs)
+        self.assertIn("ShowWindowAsync(hWndMainFrame, SW_SHOWNA);", conn_cs)
+        self.assertIn("SWP_FRAMECHANGED | SWP_SHOWWINDOW", conn_cs)
+        self.assertIn("EnsureMainFrameVisible(app);", conn_cs)
+        self.assertIn("SwConnectionManager.RestoreNonMdiControlBarsVisible(app, force: false);", dyn_cs)
 
         # RunWithModalGuard must fail fast on RPC disconnect instead of swallowing dead-COM preference errors
         guard_idx = conn_cs.find("public static T RunWithModalGuard<T>(")

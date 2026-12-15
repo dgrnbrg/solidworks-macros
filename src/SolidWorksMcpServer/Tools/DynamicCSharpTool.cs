@@ -675,17 +675,29 @@ namespace SolidWorksMcpServer.Tools
             {
                 if (app != null && peBytes != null && peBytes.Length > 0 && TrampolineBridge.IsTrampolineAvailable(app))
                 {
-                    if (TrampolineBridge.TryExecuteInProcess(
-                        app,
-                        cacheKey,
-                        peBytes,
-                        pdbBytes,
-                        targetDocArg,
-                        undoName,
-                        useUndo,
-                        rollback,
-                        out string trampJson,
-                        out string fallbackReason))
+                    bool trampExecuted = false;
+                    string trampJson = null;
+                    string fallbackReason = null;
+                    try
+                    {
+                        trampExecuted = TrampolineBridge.TryExecuteInProcess(
+                            app,
+                            cacheKey,
+                            peBytes,
+                            pdbBytes,
+                            targetDocArg,
+                            undoName,
+                            useUndo,
+                            rollback,
+                            out trampJson,
+                            out fallbackReason);
+                    }
+                    finally
+                    {
+                        try { SwConnectionManager.RestoreNonMdiControlBarsVisible(app, force: false); } catch { }
+                    }
+
+                    if (trampExecuted)
                     {
                         Dictionary<string, object> trampRes = JsonHelper.DeserializeDict(trampJson);
                         bool trampOk = JsonHelper.GetBool(trampRes, "ok", false);

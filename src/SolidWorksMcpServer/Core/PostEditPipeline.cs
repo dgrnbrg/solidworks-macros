@@ -182,7 +182,7 @@ namespace SolidWorksMcpServer.Core
             };
 
             ok = app != null
-                ? SwConnectionManager.RunWithModalGuard(app, doSave)
+                ? SwConnectionManager.RunWithModalGuard(app, doSave, maskControlBars: false)
                 : doSave();
 
             Dictionary<string, object> result = new Dictionary<string, object>

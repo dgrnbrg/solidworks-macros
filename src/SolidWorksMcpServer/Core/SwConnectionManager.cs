@@ -141,6 +141,13 @@ namespace SolidWorksMcpServer.Core
         private const string LaunchMutexName = @"Local\SolidWorks3DExperienceLaunchMutex";
         private const int GWL_STYLE = -16;
         private const int WS_VISIBLE = 0x10000000;
+        private const int SW_SHOWNA = 8;
+        private const uint SWP_NOSIZE = 0x0001;
+        private const uint SWP_NOMOVE = 0x0002;
+        private const uint SWP_NOZORDER = 0x0004;
+        private const uint SWP_NOACTIVATE = 0x0010;
+        private const uint SWP_FRAMECHANGED = 0x0020;
+        private const uint SWP_SHOWWINDOW = 0x0040;
 
         private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
@@ -164,6 +171,12 @@ namespace SolidWorksMcpServer.Core
 
         [DllImport("user32.dll", EntryPoint = "SetWindowLongW")]
         private static extern int SetWindowLongW(IntPtr hWnd, int nIndex, int dwNewLong);
+
+        [DllImport("user32.dll")]
+        private static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
         [DllImport("user32.dll")]
         private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
@@ -215,6 +228,7 @@ namespace SolidWorksMcpServer.Core
             try { app.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swShowErrorsEveryRebuild, false); } catch { }
             try { app.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swPromptForAutoMateFlip, false); } catch { }
             try { if (app.TaskPaneIsPinned) app.TaskPaneIsPinned = false; } catch { }
+            try { EnsureMainFrameVisible(app); } catch { }
 
             try
             {
@@ -732,23 +746,68 @@ namespace SolidWorksMcpServer.Core
                     catch { }
                 }
 
-                // Also clear WS_VISIBLE on hWndMainFrame itself so that even if SOLIDWORKS
-                // internally calls ShowWindow(swCMBar->m_hWnd, SW_SHOW) during InsertSketch
-                // or FeatureRevolve2 (sldappu+0x0089479C / 0x00881DD0) and immediately sends
-                // 0x302D -> WM_IDLEUPDATECMDUI (0x0363) -> sldappu+0x00882110 before returning
-                // to managed code, USER32!IsWindowVisible(swCMBar->m_hWnd) at +0x0088216B walks
-                // GetParent(swCMBar->m_hWnd) == hWndMainFrame and still returns FALSE (0).
-                try
+                // Only clear WS_VISIBLE on hWndMainFrame for SOLIDWORKS 2026 (rev < 35), where
+                // swCMBar::GetTotalTabWidth crashes on WM_IDLEUPDATECMDUI during InsertSketch/FeatureRevolve2.
+                // On SOLIDWORKS 2027+ (rev >= 35), stripping WS_VISIBLE from the top-level frame removes
+                // SOLIDWORKS from the Windows Taskbar and breaks Win32 hit-testing.
+                if (!IsSolidWorks2027OrNewer(app))
                 {
-                    int mainStyle = GetWindowLongW(hWndMainFrame, GWL_STYLE);
-                    if ((mainStyle & WS_VISIBLE) != 0)
+                    try
                     {
-                        SetWindowLongW(hWndMainFrame, GWL_STYLE, mainStyle & ~WS_VISIBLE);
-                        lock (_uiMaskLock)
+                        int mainStyle = GetWindowLongW(hWndMainFrame, GWL_STYLE);
+                        if ((mainStyle & WS_VISIBLE) != 0)
                         {
-                            _maskedControlBarHwnds.Add(hWndMainFrame);
+                            SetWindowLongW(hWndMainFrame, GWL_STYLE, mainStyle & ~WS_VISIBLE);
+                            lock (_uiMaskLock)
+                            {
+                                _maskedControlBarHwnds.Add(hWndMainFrame);
+                            }
                         }
                     }
+                    catch { }
+                }
+            });
+        }
+
+        private static bool IsSolidWorks2027OrNewer(ISldWorks app)
+        {
+            string rev = GetSafeRevisionNumber(app);
+            if (string.IsNullOrWhiteSpace(rev))
+                return false;
+            string head = rev.Trim();
+            int dot = head.IndexOf('.');
+            if (dot > 0) head = head.Substring(0, dot);
+            return int.TryParse(head, NumberStyles.Integer, CultureInfo.InvariantCulture, out int major) && major >= 35;
+        }
+
+        private static void RestoreMainFrameWindowVisible(IntPtr hWndMainFrame)
+        {
+            if (hWndMainFrame == IntPtr.Zero || !IsWindow(hWndMainFrame))
+                return;
+            int style = GetWindowLongW(hWndMainFrame, GWL_STYLE);
+            if ((style & WS_VISIBLE) == 0)
+            {
+                SetWindowLongW(hWndMainFrame, GWL_STYLE, style | WS_VISIBLE);
+                ShowWindowAsync(hWndMainFrame, SW_SHOWNA);
+                SetWindowPos(
+                    hWndMainFrame,
+                    IntPtr.Zero,
+                    0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+            }
+        }
+
+        public static void EnsureMainFrameVisible(ISldWorks app = null)
+        {
+            if (SwComExecutionGate.IsOfflineTestMode())
+                return;
+
+            RunOnInteractiveDesktop(() =>
+            {
+                try
+                {
+                    IntPtr hWndMainFrame = ResolveMainFrameHwnd(app);
+                    RestoreMainFrameWindowVisible(hWndMainFrame);
                 }
                 catch { }
             });
@@ -791,6 +850,10 @@ namespace SolidWorksMcpServer.Core
             if (SwComExecutionGate.IsOfflineTestMode())
                 return;
 
+            // Always ensure the top-level SOLIDWORKS main frame is visible & registered on the Taskbar,
+            // even if a sketch is open or _maskedControlBarHwnds was cleared across a worker/trampoline boundary.
+            EnsureMainFrameVisible(app);
+
             if (!force && app != null)
             {
                 try
@@ -816,15 +879,25 @@ namespace SolidWorksMcpServer.Core
 
             RunOnInteractiveDesktop(() =>
             {
+                IntPtr hWndMainFrame = IntPtr.Zero;
+                try { hWndMainFrame = ResolveMainFrameHwnd(app); } catch { }
+
                 foreach (IntPtr child in toRestore)
                 {
                     try
                     {
                         if (child != IntPtr.Zero && IsWindow(child))
                         {
-                            int style = GetWindowLongW(child, GWL_STYLE);
-                            if ((style & WS_VISIBLE) == 0)
-                                SetWindowLongW(child, GWL_STYLE, style | WS_VISIBLE);
+                            if (child == hWndMainFrame)
+                            {
+                                RestoreMainFrameWindowVisible(child);
+                            }
+                            else
+                            {
+                                int style = GetWindowLongW(child, GWL_STYLE);
+                                if ((style & WS_VISIBLE) == 0)
+                                    SetWindowLongW(child, GWL_STYLE, style | WS_VISIBLE);
+                            }
                         }
                     }
                     catch { }
@@ -832,7 +905,7 @@ namespace SolidWorksMcpServer.Core
             });
         }
 
-        public static T RunWithModalGuard<T>(ISldWorks app, Func<T> action)
+        public static T RunWithModalGuard<T>(ISldWorks app, Func<T> action, bool maskControlBars = true)
         {
             if (action == null) throw new ArgumentNullException("action");
             if (app == null) return action();
@@ -854,7 +927,8 @@ namespace SolidWorksMcpServer.Core
                     _modalGuardDepth++;
                 }
                 enteredDepth = true;
-                MaskNonMdiControlBarsVisible(app);
+                if (maskControlBars)
+                    MaskNonMdiControlBarsVisible(app);
 
                 try
                 {
