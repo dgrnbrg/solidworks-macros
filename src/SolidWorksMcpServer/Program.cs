@@ -159,6 +159,7 @@ namespace SolidWorksMcpServer
             KinematicsAndRoutingTools.Register(host, swMgr);
             DynamicCSharpTool.Register(host, swMgr);
             SwHelperInspectorTool.Register(host);
+            AppearanceTools.Register(host, swMgr);
         }
 
         private static bool HasArg(string[] args, string flag)

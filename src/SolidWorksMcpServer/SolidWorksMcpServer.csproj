@@ -124,6 +124,7 @@
     <Compile Include="Tools\SwHelperInspectorTool.cs" />
     <Compile Include="Tools\KinematicsAndRoutingTools.cs" />
     <Compile Include="Tools\DynamicCSharpTool.cs" />
+    <Compile Include="Tools\AppearanceTools.cs" />
     <Compile Include="Program.cs" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />

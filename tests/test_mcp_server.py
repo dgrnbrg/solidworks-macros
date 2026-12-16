@@ -912,7 +912,7 @@ class TestSolidWorksMcpStdioServer(unittest.TestCase):
         self.assertTrue(by_id[1]["result"].get("instructions"), "initialize must return instructions for Antigravity")
 
         tools = by_id[2]["result"]["tools"]
-        self.assertEqual(len(tools), 53, f"Expected 53 MCP tools, found {len(tools)}")
+        self.assertEqual(len(tools), 54, f"Expected 54 MCP tools, found {len(tools)}")
         tool_names = {t["name"] for t in tools}
         self.assertNotIn("sw_insert_bom_table", tool_names)
         self.assertNotIn("sw_populate_mcmaster_hardware", tool_names)
@@ -963,6 +963,7 @@ class TestSolidWorksMcpStdioServer(unittest.TestCase):
             "sw_verify_motion_stroke",
             "sw_execute_csharp",
             "sw_inspect_helpers",
+            "sw_apply_appearance",
         ):
             self.assertIn(required_tool, tool_names)
 
@@ -988,6 +989,27 @@ class TestSolidWorksMcpStdioServer(unittest.TestCase):
         search_tool = next(t for t in tools if t["name"] == "sw_search_and_download_mcmaster")
         for prop in ("prepare_fastener_axis", "material", "nut_style", "mcmaster_pns", "specs", "expected_length_mm"):
             self.assertIn(prop, search_tool["inputSchema"]["properties"])
+
+        app_tool = next(t for t in tools if t["name"] == "sw_apply_appearance")
+        for prop in (
+            "target_mode",
+            "selection_scope",
+            "texture_path",
+            "board_columns",
+            "grain_direction",
+            "vary_offsets",
+            "allow_tiling",
+            "color_hex",
+            "sheen",
+            "p2m_preset",
+            "rotate_delta_deg",
+            "preserve_viewport",
+        ):
+            self.assertIn(prop, app_tool["inputSchema"]["properties"])
+        self.assertEqual(app_tool["inputSchema"]["properties"]["grain_direction"]["default"], "auto_long")
+        self.assertEqual(app_tool["inputSchema"]["properties"]["selection_scope"]["default"], "ask")
+        self.assertTrue(app_tool["inputSchema"]["properties"]["vary_offsets"]["default"])
+        self.assertTrue(app_tool["inputSchema"]["properties"]["preserve_viewport"]["default"])
 
         stack_tool = next(t for t in tools if t["name"] == "sw_install_fastener_stack")
         for prop in (

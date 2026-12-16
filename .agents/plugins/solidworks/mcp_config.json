@@ -14,7 +14,8 @@
         "sw_measure_clearance": { "eager": true },
         "sw_build_part_features": { "eager": true },
         "sw_execute_csharp": { "eager": true },
-        "sw_inspect_helpers": { "eager": true }
+        "sw_inspect_helpers": { "eager": true },
+        "sw_apply_appearance": { "eager": true }
       }
     }
   }
