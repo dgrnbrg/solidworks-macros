@@ -36,7 +36,7 @@ if (-not (Test-Path $dstPluginDir)) {
 # Copy files in-place without deleting directories watched by the Antigravity Language Server
 Copy-Item -Path (Join-Path $srcPluginDir "*") -Destination $dstPluginDir -Recurse -Force
 
-# Update mcp_config.json with the exact built executable path and 11 Eager Core tools
+# Update mcp_config.json with the exact built executable path and 12 Eager Core tools
 $mcpConfigPath = Join-Path $dstPluginDir "mcp_config.json"
 $eagerTools = [ordered]@{
     "sw_connect_status"          = @{ eager = $true }
@@ -50,6 +50,7 @@ $eagerTools = [ordered]@{
     "sw_build_part_features"     = @{ eager = $true }
     "sw_execute_csharp"          = @{ eager = $true }
     "sw_inspect_helpers"         = @{ eager = $true }
+    "sw_apply_appearance"        = @{ eager = $true }
 }
 $mcpConfig = @{
     mcpServers = @{

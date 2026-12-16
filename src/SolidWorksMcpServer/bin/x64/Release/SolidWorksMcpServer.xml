@@ -84,7 +84,7 @@
             </summary>
         </member>
         <member name="M:SolidWorksMcpServer.Tools.SwHelper.SuppressDimensionInputPopup(SolidWorks.Interop.sldworks.ISldWorks)">
-            <summary>Disables the interactive dimension-value input popup on sketch dimension creation.</summary>
+            <summary>Temporarily disables the interactive dimension-value input popup on sketch dimension creation while preserving the user's baseline setting for post-call restoration.</summary>
         </member>
         <member name="M:SolidWorksMcpServer.Tools.SwHelper.InsertSketchSafe(SolidWorks.Interop.sldworks.ISketchManager,System.Boolean)">
             <summary>
@@ -393,6 +393,13 @@
         </member>
         <member name="M:SolidWorksMcpServer.Tools.SwSketchScope.Dim(System.Object,System.Object,System.String,System.Nullable{System.Double},System.String,System.String)">
             <summary>Adds a sketch dimension (valueMm in mm, or degrees if angular) and returns its Dim@Sketch ref.</summary>
+        </member>
+        <member name="T:SolidWorksMcpServer.Tools.AppearanceTools">
+            <summary>
+            Fast, native 1-call appearance and texturing tool (sw_apply_appearance) with
+            selection-aware face/body disambiguation, automatic long-ways wood grain alignment,
+            multi-board sheet slicing, non-repetitive offset variation, seam checks, and viewport preservation.
+            </summary>
         </member>
     </members>
 </doc>

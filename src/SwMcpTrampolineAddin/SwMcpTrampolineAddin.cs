@@ -135,7 +135,7 @@ namespace SwMcpTrampolineAddin
                 bool useUndo = GetBool(req, "use_undo_transaction", true);
                 bool rollbackOnError = GetBool(req, "rollback_on_error", true);
 
-                RegisterHelperAssemblies(req);
+                RegisterHelperAssemblies(_swApp, req);
 
                 if (string.IsNullOrEmpty(sha256) && !string.IsNullOrEmpty(peBase64))
                     sha256 = ComputeSha256Hex(Convert.FromBase64String(peBase64));
@@ -251,11 +251,57 @@ namespace SwMcpTrampolineAddin
             }
             finally
             {
+                try { RestoreHelperControlBarsIfLoaded(_swApp, force: false); } catch { }
                 _resolveScopeDepth--;
             }
         }
 
-        private static void RegisterHelperAssemblies(Dictionary<string, object> req)
+        private static void InvokeRestoreOnHelperAssembly(Assembly asm, ISldWorks swApp, bool force)
+        {
+            if (asm == null)
+                return;
+            try
+            {
+                Type mgrType = asm.GetType("SolidWorksMcpServer.Core.SwConnectionManager", throwOnError: false);
+                if (mgrType == null)
+                    return;
+
+                try
+                {
+                    MethodInfo restoreDimMethod = mgrType.GetMethod(
+                        "RestoreInputDimValToBaseline",
+                        BindingFlags.Public | BindingFlags.Static,
+                        null,
+                        new[] { typeof(ISldWorks) },
+                        null);
+                    if (restoreDimMethod != null)
+                        restoreDimMethod.Invoke(null, new object[] { swApp });
+                }
+                catch { }
+
+                MethodInfo restoreMethod = mgrType.GetMethod(
+                    "RestoreNonMdiControlBarsVisible",
+                    BindingFlags.Public | BindingFlags.Static,
+                    null,
+                    new[] { typeof(ISldWorks), typeof(bool) },
+                    null);
+                if (restoreMethod != null)
+                    restoreMethod.Invoke(null, new object[] { swApp, force });
+            }
+            catch { }
+        }
+
+        private static void RestoreHelperControlBarsIfLoaded(ISldWorks swApp, bool force)
+        {
+            HashSet<Assembly> visited = new HashSet<Assembly>();
+            foreach (Assembly asm in _helperAssembliesByName.Values)
+            {
+                if (asm != null && visited.Add(asm))
+                    InvokeRestoreOnHelperAssembly(asm, swApp, force);
+            }
+        }
+
+        private static void RegisterHelperAssemblies(ISldWorks swApp, Dictionary<string, object> req)
         {
             if (req == null || !req.TryGetValue("helper_assemblies", out object helpersObj) || !(helpersObj is ArrayList list))
                 return;
@@ -278,6 +324,11 @@ namespace SwMcpTrampolineAddin
                     string.Equals(existingSha, sha, StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
+                }
+
+                if (_helperAssembliesByName.TryGetValue(name, out Assembly outgoingAsm) && outgoingAsm != null)
+                {
+                    InvokeRestoreOnHelperAssembly(outgoingAsm, swApp, force: true);
                 }
 
                 byte[] pe = Convert.FromBase64String(peB64);

@@ -102,7 +102,11 @@ class TestPluginArtifactsAndCatalogs(unittest.TestCase):
         self.assertIn("DismissActiveSolidWorksModalDialogs(logs)", launcher_cs)
 
         conn_cs = (REPO_ROOT / "src" / "SolidWorksMcpServer" / "Core" / "SwConnectionManager.cs").read_text(encoding="utf-8")
-        self.assertNotIn("prevInputDim", conn_cs, "SwConnectionManager must never restore swInputDimValOnCreate back to prevInputDim")
+        self.assertIn("SuppressInputDimValRememberingBaseline", conn_cs)
+        self.assertIn("RestoreInputDimValToBaseline", conn_cs)
+        ehp_m = re.search(r"public static void EnsureHeadlessSafePreferences\(.*?\n        \}", conn_cs, re.S)
+        self.assertIsNotNone(ehp_m)
+        self.assertNotIn("SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swInputDimValOnCreate, false)", ehp_m.group(0))
         self.assertIn("EnsureHeadlessSafePreferences", conn_cs)
         self.assertIn("RunWithModalGuard(_swApp", conn_cs)
         self.assertIn("IsRpcDisconnectOrServerCrash", conn_cs)
@@ -134,6 +138,7 @@ class TestPluginArtifactsAndCatalogs(unittest.TestCase):
 
         dyn_cs = (REPO_ROOT / "src" / "SolidWorksMcpServer" / "Tools" / "DynamicCSharpTool.cs").read_text(encoding="utf-8")
         self.assertIn("swInputDimValOnCreate, false", dyn_cs)
+        self.assertIn("swInputDimValOnCreate, __swMcpPrevInputDim", dyn_cs)
         self.assertIn(".InsertSketchSafe(", dyn_cs)
         self.assertIn("SuppressUiUpdates", dyn_cs)
         self.assertIn("RecordCrashEvent", dyn_cs)
@@ -1468,6 +1473,8 @@ class TestSolidWorksMcpStdioServer(unittest.TestCase):
             self.assertFalse(by_id[100]["result"]["isError"])
             self.assertTrue(by_id[2]["result"]["isError"])
             payload = json.loads(by_id[2]["result"]["content"][0]["text"])
+            if payload.get("spilled") and payload.get("saved_full_output_path"):
+                payload = json.loads(Path(payload["saved_full_output_path"]).read_text(encoding="utf-8"))
             self.assertEqual(payload.get("hresult_hex"), "0x800706BA")
             journal = Path(td) / "crash_journal.jsonl"
             self.assertTrue(journal.is_file(), f"Expected RPC crash journal at {journal}")
@@ -1907,12 +1914,24 @@ return new {{
         self.assertGreater(save_silent_idx, 0)
         self.assertIn("doc.ClearSelection2(true);", helper_cs[save_silent_idx:save_silent_idx + 400])
 
-        # Main frame visibility & Taskbar restore invariants
+        # Main frame visibility, cross-process SW_MCP_MASKED control-bar restore & Taskbar invariants
         self.assertIn("if (!IsSolidWorks2027OrNewer(app))", conn_cs)
         self.assertIn("ShowWindowAsync(hWndMainFrame, SW_SHOWNA);", conn_cs)
         self.assertIn("SWP_FRAMECHANGED | SWP_SHOWWINDOW", conn_cs)
         self.assertIn("EnsureMainFrameVisible(app);", conn_cs)
         self.assertIn("SwConnectionManager.RestoreNonMdiControlBarsVisible(app, force: false);", dyn_cs)
+        self.assertIn('private const string MaskedWindowPropName = "SW_MCP_MASKED";', conn_cs)
+        self.assertIn("SetPropW(child, MaskedWindowPropName, new IntPtr(1))", conn_cs)
+        self.assertIn("GetPropW(child, MaskedWindowPropName) != IntPtr.Zero", conn_cs)
+        self.assertIn("RemovePropW(child, MaskedWindowPropName)", conn_cs)
+        self.assertIn("RedrawWindow(child, IntPtr.Zero, IntPtr.Zero, redrawFlags);", conn_cs)
+
+        tramp_addin_cs = (REPO_ROOT / "src" / "SwMcpTrampolineAddin" / "SwMcpTrampolineAddin.cs").read_text(encoding="utf-8")
+        self.assertIn("RestoreHelperControlBarsIfLoaded(_swApp, force: false);", tramp_addin_cs)
+        self.assertIn("InvokeRestoreOnHelperAssembly(outgoingAsm, swApp, force: true);", tramp_addin_cs)
+
+        doc_session_cs = (REPO_ROOT / "src" / "SolidWorksMcpServer" / "Tools" / "DocumentAndSessionTools.cs").read_text(encoding="utf-8")
+        self.assertIn("SwConnectionManager.RestoreNonMdiControlBarsVisible(null, force: true);", doc_session_cs)
 
         # RunWithModalGuard must fail fast on RPC disconnect instead of swallowing dead-COM preference errors
         guard_idx = conn_cs.find("public static T RunWithModalGuard<T>(")

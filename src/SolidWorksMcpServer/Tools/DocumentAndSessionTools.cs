@@ -145,6 +145,12 @@ namespace SolidWorksMcpServer.Tools
                     abortRunningWorker: isForce && abortWorker,
                     out Dictionary<string, object> relRes,
                     out bool relErr);
+                if (!relErr)
+                {
+                    // Pure Win32 unmask pass (no COM STA contention) so releasing/unlocking a session
+                    // never leaves SOLIDWORKS menu/ribbon control bars stripped of WS_VISIBLE.
+                    try { SwConnectionManager.RestoreNonMdiControlBarsVisible(null, force: true); } catch { }
+                }
                 if (relErr || (!launch && !restartIfRunning))
                 {
                     return McpToolResult.JsonText(relRes, isError: relErr);

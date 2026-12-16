@@ -104,14 +104,23 @@ namespace SolidWorksMcpServer.Tools
             src.AppendLine("{");
             src.AppendLine("    public static object Run(ISldWorks swApp, IModelDoc2 swModel, IPartDoc swPart, IAssemblyDoc swAssy, IDrawingDoc swDraw, Action<string> log)");
             src.AppendLine("    {");
-            src.AppendLine("        if (swApp != null) { try { swApp.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swInputDimValOnCreate, false); } catch { } }");
+            src.AppendLine("        bool __swMcpHasInputDim = false; bool __swMcpPrevInputDim = false;");
+            src.AppendLine("        if (swApp != null) { try { __swMcpPrevInputDim = swApp.GetUserPreferenceToggle((int)swUserPreferenceToggle_e.swInputDimValOnCreate); __swMcpHasInputDim = true; swApp.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swInputDimValOnCreate, false); } catch { } }");
+            src.AppendLine("        try");
+            src.AppendLine("        {");
             string rewrittenBody = Regex.Replace(codeBody ?? string.Empty, @"\.InsertSketch\s*\(", ".InsertSketchSafe(");
             rewrittenBody = Regex.Replace(rewrittenBody, @"\.CreateCornerRectangle\s*\(", ".CreateCornerRectangleSafe(");
             rewrittenBody = Regex.Replace(rewrittenBody, @"\.CreateCenterRectangle\s*\(", ".CreateCenterRectangleSafe(");
             rewrittenBody = Regex.Replace(rewrittenBody, @"\.DeleteSelection2\s*\(", ".DeleteSelectionSafe(");
             src.AppendLine(rewrittenBody);
             if (forceTrailingReturn || !Regex.IsMatch(rewrittenBody, @"\breturn\b"))
-                src.AppendLine("        return null;");
+                src.AppendLine("            return null;");
+            src.AppendLine("        }");
+            src.AppendLine("        finally");
+            src.AppendLine("        {");
+            src.AppendLine("            SwConnectionManager.ClearInputDimValBaseline();");
+            src.AppendLine("            if (__swMcpHasInputDim && swApp != null) { try { swApp.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swInputDimValOnCreate, __swMcpPrevInputDim); } catch { } }");
+            src.AppendLine("        }");
             src.AppendLine("    }");
             src.AppendLine("}");
             return src.ToString();

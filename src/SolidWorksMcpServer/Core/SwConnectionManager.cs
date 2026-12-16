@@ -148,6 +148,12 @@ namespace SolidWorksMcpServer.Core
         private const uint SWP_NOACTIVATE = 0x0010;
         private const uint SWP_FRAMECHANGED = 0x0020;
         private const uint SWP_SHOWWINDOW = 0x0040;
+        private const uint RDW_INVALIDATE = 0x0001;
+        private const uint RDW_ERASE = 0x0004;
+        private const uint RDW_ALLCHILDREN = 0x0080;
+        private const uint RDW_UPDATENOW = 0x0100;
+        private const uint RDW_FRAME = 0x0400;
+        private const string MaskedWindowPropName = "SW_MCP_MASKED";
 
         private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
@@ -178,6 +184,18 @@ namespace SolidWorksMcpServer.Core
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool RedrawWindow(IntPtr hWnd, IntPtr lprcUpdate, IntPtr hrgnUpdate, uint flags);
+
+        [DllImport("user32.dll", EntryPoint = "SetPropW", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool SetPropW(IntPtr hWnd, string lpString, IntPtr hData);
+
+        [DllImport("user32.dll", EntryPoint = "GetPropW", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr GetPropW(IntPtr hWnd, string lpString);
+
+        [DllImport("user32.dll", EntryPoint = "RemovePropW", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr RemovePropW(IntPtr hWnd, string lpString);
+
         [DllImport("user32.dll")]
         private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
@@ -200,6 +218,9 @@ namespace SolidWorksMcpServer.Core
         private static IntPtr _cachedMainFrameHwnd = IntPtr.Zero;
         private static int _modalGuardDepth;
         private static int _lastCefMinimizedSwPid;
+        private static bool _hasSavedInputDimBaseline;
+        private static bool _savedInputDimBaseline;
+        private static ISldWorks _lastInputDimApp;
 
         private ISldWorks _swApp;
 
@@ -220,10 +241,69 @@ namespace SolidWorksMcpServer.Core
             return false;
         }
 
+        public static void SuppressInputDimValRememberingBaseline(ISldWorks app)
+        {
+            if (app == null || SwComExecutionGate.IsOfflineTestMode())
+                return;
+            try
+            {
+                bool current = app.GetUserPreferenceToggle((int)swUserPreferenceToggle_e.swInputDimValOnCreate);
+                lock (_uiMaskLock)
+                {
+                    if (!_hasSavedInputDimBaseline)
+                    {
+                        _savedInputDimBaseline = current;
+                        _hasSavedInputDimBaseline = true;
+                    }
+                    _lastInputDimApp = app;
+                }
+                if (current)
+                    app.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swInputDimValOnCreate, false);
+            }
+            catch { }
+        }
+
+        public static void RestoreInputDimValToBaseline(ISldWorks app = null)
+        {
+            bool shouldRestore = false;
+            bool restoreValue = false;
+            ISldWorks targetApp = app;
+            lock (_uiMaskLock)
+            {
+                if (_hasSavedInputDimBaseline)
+                {
+                    shouldRestore = true;
+                    restoreValue = _savedInputDimBaseline;
+                    if (targetApp == null)
+                        targetApp = _lastInputDimApp;
+                    _hasSavedInputDimBaseline = false;
+                    _lastInputDimApp = null;
+                }
+            }
+            if (!shouldRestore || targetApp == null || SwComExecutionGate.IsOfflineTestMode())
+                return;
+            try
+            {
+                targetApp.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swInputDimValOnCreate, restoreValue);
+            }
+            catch { }
+        }
+
+        public static void ClearInputDimValBaseline()
+        {
+            lock (_uiMaskLock)
+            {
+                _hasSavedInputDimBaseline = false;
+                _lastInputDimApp = null;
+            }
+        }
+
         public static void EnsureHeadlessSafePreferences(ISldWorks app)
         {
             if (app == null) return;
-            try { app.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swInputDimValOnCreate, false); } catch { }
+            // NOTE: Never overwrite swInputDimValOnCreate here in GetApp() — the user often keeps
+            // 'Input dimension value' enabled interactively, so we suppress it only inside scoped tool
+            // execution (SuppressInputDimValRememberingBaseline) and restore it on exit (RestoreInputDimValToBaseline).
             try { app.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swExtRefNoPromptOrSave, true); } catch { }
             try { app.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swShowErrorsEveryRebuild, false); } catch { }
             try { app.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swPromptForAutoMateFlip, false); } catch { }
@@ -736,6 +816,7 @@ namespace SolidWorksMcpServer.Core
                         int style = GetWindowLongW(child, GWL_STYLE);
                         if ((style & WS_VISIBLE) != 0)
                         {
+                            try { SetPropW(child, MaskedWindowPropName, new IntPtr(1)); } catch { }
                             SetWindowLongW(child, GWL_STYLE, style & ~WS_VISIBLE);
                             lock (_uiMaskLock)
                             {
@@ -757,6 +838,7 @@ namespace SolidWorksMcpServer.Core
                         int mainStyle = GetWindowLongW(hWndMainFrame, GWL_STYLE);
                         if ((mainStyle & WS_VISIBLE) != 0)
                         {
+                            try { SetPropW(hWndMainFrame, MaskedWindowPropName, new IntPtr(1)); } catch { }
                             SetWindowLongW(hWndMainFrame, GWL_STYLE, mainStyle & ~WS_VISIBLE);
                             lock (_uiMaskLock)
                             {
@@ -868,12 +950,10 @@ namespace SolidWorksMcpServer.Core
 
             ClearDatumPlaneSelectionsIfIdle(app);
 
-            List<IntPtr> toRestore;
+            HashSet<IntPtr> toRestoreSet;
             lock (_uiMaskLock)
             {
-                if (_maskedControlBarHwnds.Count == 0)
-                    return;
-                toRestore = new List<IntPtr>(_maskedControlBarHwnds);
+                toRestoreSet = new HashSet<IntPtr>(_maskedControlBarHwnds);
                 _maskedControlBarHwnds.Clear();
             }
 
@@ -882,12 +962,40 @@ namespace SolidWorksMcpServer.Core
                 IntPtr hWndMainFrame = IntPtr.Zero;
                 try { hWndMainFrame = ResolveMainFrameHwnd(app); } catch { }
 
-                foreach (IntPtr child in toRestore)
+                // Also discover any HWNDs tagged with SW_MCP_MASKED across process or hot-reload assembly boundaries
+                // (e.g. masked in-process by SwHelper inside SwMcpTrampolineAddin, or by an aborted worker).
+                if (hWndMainFrame != IntPtr.Zero && IsWindow(hWndMainFrame))
+                {
+                    try
+                    {
+                        if (GetPropW(hWndMainFrame, MaskedWindowPropName) != IntPtr.Zero)
+                            toRestoreSet.Add(hWndMainFrame);
+
+                        EnumChildWindows(hWndMainFrame, (child, lParam) =>
+                        {
+                            if (child != IntPtr.Zero && GetPropW(child, MaskedWindowPropName) != IntPtr.Zero)
+                                toRestoreSet.Add(child);
+                            return true;
+                        }, IntPtr.Zero);
+                    }
+                    catch { }
+                }
+
+                if (toRestoreSet.Count == 0)
+                    return;
+
+                const uint childSwpFlags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW;
+                const uint redrawFlags = RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW;
+                bool restoredAnyChild = false;
+
+                foreach (IntPtr child in toRestoreSet)
                 {
                     try
                     {
                         if (child != IntPtr.Zero && IsWindow(child))
                         {
+                            try { RemovePropW(child, MaskedWindowPropName); } catch { }
+
                             if (child == hWndMainFrame)
                             {
                                 RestoreMainFrameWindowVisible(child);
@@ -897,8 +1005,22 @@ namespace SolidWorksMcpServer.Core
                                 int style = GetWindowLongW(child, GWL_STYLE);
                                 if ((style & WS_VISIBLE) == 0)
                                     SetWindowLongW(child, GWL_STYLE, style | WS_VISIBLE);
+
+                                SetWindowPos(child, IntPtr.Zero, 0, 0, 0, 0, childSwpFlags);
+                                RedrawWindow(child, IntPtr.Zero, IntPtr.Zero, redrawFlags);
+                                restoredAnyChild = true;
                             }
                         }
+                    }
+                    catch { }
+                }
+
+                if (restoredAnyChild && hWndMainFrame != IntPtr.Zero && IsWindow(hWndMainFrame))
+                {
+                    try
+                    {
+                        SetWindowPos(hWndMainFrame, IntPtr.Zero, 0, 0, 0, 0, childSwpFlags);
+                        RedrawWindow(hWndMainFrame, IntPtr.Zero, IntPtr.Zero, redrawFlags);
                     }
                     catch { }
                 }
@@ -961,11 +1083,7 @@ namespace SolidWorksMcpServer.Core
                 }
                 catch { }
 
-                try
-                {
-                    app.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swInputDimValOnCreate, false);
-                }
-                catch { }
+                SuppressInputDimValRememberingBaseline(app);
 
                 try
                 {
@@ -998,6 +1116,8 @@ namespace SolidWorksMcpServer.Core
                         {
                             _maskedControlBarHwnds.Clear();
                             _cachedMainFrameHwnd = IntPtr.Zero;
+                            _hasSavedInputDimBaseline = false;
+                            _lastInputDimApp = null;
                         }
                     }
                 }
@@ -1005,13 +1125,15 @@ namespace SolidWorksMcpServer.Core
                 if (!rpcDisconnected)
                 {
                     if (hasTaskPanePinned && prevTaskPanePinned) { try { app.TaskPaneIsPinned = true; } catch { } }
-                    try { app.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swInputDimValOnCreate, false); } catch { }
                     if (hasAutoFlip) { try { app.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swPromptForAutoMateFlip, prevAutoFlip); } catch { } }
                     if (hasShowErr) { try { app.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swShowErrorsEveryRebuild, prevShowErr); } catch { } }
                     if (hasExtRef) { try { app.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swExtRefNoPromptOrSave, prevExtRef); } catch { } }
 
                     if (remainingDepth == 0)
+                    {
+                        RestoreInputDimValToBaseline(app);
                         RestoreNonMdiControlBarsVisible(app, force: false);
+                    }
                 }
             }
         }

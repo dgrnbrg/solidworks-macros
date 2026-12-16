@@ -60,16 +60,12 @@ namespace SolidWorksMcpServer.Tools
             }
         }
 
-        /// <summary>Disables the interactive dimension-value input popup on sketch dimension creation.</summary>
+        /// <summary>Temporarily disables the interactive dimension-value input popup on sketch dimension creation while preserving the user's baseline setting for post-call restoration.</summary>
         public static void SuppressDimensionInputPopup(ISldWorks app = null)
         {
             ISldWorks target = app ?? ResolveActiveApp();
             if (target == null) return;
-            try
-            {
-                target.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swInputDimValOnCreate, false);
-            }
-            catch { }
+            SwConnectionManager.SuppressInputDimValRememberingBaseline(target);
         }
 
         /// <summary>

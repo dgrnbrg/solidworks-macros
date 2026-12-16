@@ -218,7 +218,24 @@ namespace SolidWorksMcpServer.Protocol
                     McpToolResult toolRes;
                     try
                     {
-                        toolRes = SolidWorksMcpServer.Core.SwComExecutionGate.RunSerialized(toolName, args, () => def.Handler(args));
+                        toolRes = SolidWorksMcpServer.Core.SwComExecutionGate.RunSerialized(toolName, args, () =>
+                        {
+                            try
+                            {
+                                return def.Handler(args);
+                            }
+                            finally
+                            {
+                                if (!hadSwProcessBefore || System.Diagnostics.Process.GetProcessesByName("SLDWORKS").Length > 0)
+                                {
+                                    SolidWorksMcpServer.Core.SwConnectionManager.RestoreInputDimValToBaseline();
+                                }
+                                else
+                                {
+                                    SolidWorksMcpServer.Core.SwConnectionManager.ClearInputDimValBaseline();
+                                }
+                            }
+                        });
 
                         if (hadSwProcessBefore &&
                             System.Diagnostics.Process.GetProcessesByName("SLDWORKS").Length == 0)
