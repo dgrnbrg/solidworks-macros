@@ -133,10 +133,14 @@ namespace SolidWorksMcpServer.Core
                 }
 
                 Dictionary<string, object> parsed = JsonHelper.DeserializeDict(responseJson);
-                if (!JsonHelper.GetBool(parsed, "ok", false) &&
-                    JsonHelper.GetBool(parsed, "needs_assembly", false) &&
-                    peBytes != null)
+                bool needRetryWithHelpers = !JsonHelper.GetBool(parsed, "ok", false) &&
+                    (JsonHelper.GetBool(parsed, "needs_assembly", false) ||
+                     (helpers.Count == 0 && IsHelperAbiMismatchResponse(parsed))) &&
+                    peBytes != null;
+
+                if (needRetryWithHelpers)
                 {
+                    InvalidateSentHelpers(swPid);
                     reqJson = BuildRequestJson(
                         shaKey,
                         peBytes,
@@ -160,6 +164,7 @@ namespace SolidWorksMcpServer.Core
                         fallbackReason = "Trampoline retry returned empty response.";
                         return false;
                     }
+                    RecordAllHelpersSent(swPid);
                 }
 
                 if (!string.IsNullOrEmpty(shaKey))
@@ -244,6 +249,55 @@ namespace SolidWorksMcpServer.Core
                 }
             }
             return list;
+        }
+
+        public static bool IsHelperAbiMismatch(string exceptionType, string errorMessage)
+        {
+            if (string.IsNullOrEmpty(exceptionType) && string.IsNullOrEmpty(errorMessage))
+                return false;
+
+            bool isMissingMember =
+                string.Equals(exceptionType, "System.MissingMethodException", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(exceptionType, "System.MissingFieldException", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(exceptionType, "System.MissingMemberException", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(exceptionType, "System.TypeLoadException", StringComparison.OrdinalIgnoreCase);
+
+            if (!isMissingMember)
+                return false;
+
+            string msg = errorMessage ?? string.Empty;
+            return msg.IndexOf("SolidWorksMcpServer.", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   msg.IndexOf("SolidWorks3DPrintDFMAddin.", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   msg.IndexOf("SolidWorksJoineryAddin.", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static bool IsHelperAbiMismatchResponse(Dictionary<string, object> parsed)
+        {
+            if (parsed == null) return false;
+            return IsHelperAbiMismatch(
+                JsonHelper.GetString(parsed, "exception_type", string.Empty),
+                JsonHelper.GetString(parsed, "error", string.Empty));
+        }
+
+        public static void InvalidateSentHelpers(int swPid)
+        {
+            string prefix = swPid + ":";
+            foreach (string key in _sentHelpersBySwPid.Keys)
+            {
+                if (swPid == 0 || key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    _sentHelpersBySwPid.TryRemove(key, out _);
+            }
+        }
+
+        private static void RecordAllHelpersSent(int swPid)
+        {
+            foreach (Assembly asm in GetHelperAssemblies())
+            {
+                if (asm == null) continue;
+                string name = asm.GetName().Name;
+                string mvid = asm.ManifestModule.ModuleVersionId.ToString("N");
+                _sentHelpersBySwPid[swPid + ":" + name] = mvid;
+            }
         }
 
         private static List<Dictionary<string, object>> BuildAllHelperPayloads()

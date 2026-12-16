@@ -64,20 +64,22 @@ namespace SolidWorksMcpServer.Tools
                 Description = "Manage assembly components, BOM/properties, poses, mates, and batched/spacer-swap operations in one rebuild.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "action", JsonHelper.Prop("string", "Operation.", "transform", new[] { "insert", "replace", "delete", "delete_mates", "transform", "mate", "fix", "float", "move_to_folder", "configure_bom_and_properties", "batch", "pose_and_mate_batch", "swap_fastener_and_insert_spacer" }) },
+                    { "action", JsonHelper.Prop("string", "Operation.", "transform", new[] { "insert", "replace", "delete", "delete_mates", "transform", "mate", "fix", "float", "move_to_folder", "set_configuration", "configure_bom_and_properties", "batch", "pose_and_mate_batch", "swap_fastener_and_insert_spacer" }) },
                     { "component_names", JsonHelper.ArrayProp("string", "Target component names/paths ('@top:' or '/' for top-level).") },
+                    { "referenced_configuration", JsonHelper.Prop("string", "Component ReferencedConfiguration to apply.") },
+                    { "referenced_display_state", JsonHelper.Prop("string", "Component ReferencedDisplayState2 (defaults to config's linked display state).") },
                     { "exclude_from_bom", JsonHelper.Prop("boolean", "Set ExcludeFromBOM flag.") },
                     { "exclude_from_bom_components", JsonHelper.ArrayProp("string", "Components to mark ExcludeFromBOM=true.") },
                     { "include_in_bom_components", JsonHelper.ArrayProp("string", "Components to mark ExcludeFromBOM=false.") },
-                    { "component_properties", JsonHelper.ArrayProp("object", "Batch props/BOM: [{component_name, component_names, part_path, exclude_from_bom, configuration_specific, save_part, properties:{...}}].") },
+                    { "component_properties", JsonHelper.ArrayProp("object", "Batch props/BOM/config: [{component_name, component_names, referenced_configuration, referenced_display_state, part_path, exclude_from_bom, configuration_specific, save_part, properties:{...}}].") },
                     { "mate_names", JsonHelper.ArrayProp("string", "Mate names for delete_mates.") },
                     { "mate_type_filter", JsonHelper.Prop("string", "Mate type filter for delete_mates.") },
                     { "top_level_only", JsonHelper.Prop("boolean", "Match top-level entities for delete_mates.", true) },
                     { "operations", JsonHelper.ArrayProp("object", "Sub-operations [{action, ...}] for action='batch'.") },
-                    { "pose_and_mate_items", JsonHelper.ArrayProp("object", "Items for pose_and_mate_batch: [{component_name, release_mates, mate_type_filter, unfix, position, ex, ey, ez, axis, local_axis, mate_to_principal_planes, target_ref_component, mate_specs, fix, exclude_from_bom}].") },
+                    { "pose_and_mate_items", JsonHelper.ArrayProp("object", "Items for pose_and_mate_batch: [{component_name, referenced_configuration, referenced_display_state, release_mates, mate_type_filter, unfix, position, ex, ey, ez, axis, local_axis, mate_to_principal_planes, target_ref_component, mate_specs, fix, exclude_from_bom}].") },
                     { "swap_spec", JsonHelper.Prop("object", "Spec for swap_fastener_and_insert_spacer: {delete_components, release_coincident_components, spacer_part_path, spacer_placements, spacer_mate_specs, spacer_folder_name, remate_specs, new_fastener_part_path, ensure_fastener_axis, new_fastener_placements, new_fastener_mate_specs, hardware_folder_name}.") },
                     { "part_path", JsonHelper.Prop("string", ".SLDPRT path for insert/replace.") },
-                    { "placements", JsonHelper.ArrayProp("object", "Poses: [{component_name, position:[x,y,z], axis:[ax,ay,az], local_axis, ex, ey, ez, local_bearing_offset_mm, clock_angle_deg}].") },
+                    { "placements", JsonHelper.ArrayProp("object", "Poses/configs: [{component_name, referenced_configuration, referenced_display_state, position:[x,y,z], axis:[ax,ay,az], local_axis, ex, ey, ez, local_bearing_offset_mm, clock_angle_deg}].") },
                     { "mate_specs", JsonHelper.ArrayProp("object", "Mates: [{entity_a, entity_b, entity_a_spec, entity_b_spec, component_name, target_ref_component, mate_type, alignment, flip, distance, angle_deg, lock_rotation}].") },
                     { "folder_name", JsonHelper.Prop("string", "FeatureManager folder name.", "McMaster Hardware") },
                     { "ensure_fastener_axis", JsonHelper.Prop("boolean", "Ensure Fastener_Axis on part_path.", false) },
@@ -740,6 +742,21 @@ namespace SolidWorksMcpServer.Tools
                     bool exBom = JsonHelper.GetBool(item, "exclude_from_bom", false);
                     try { comp.ExcludeFromBOM = exBom; entryRes["exclude_from_bom"] = exBom; } catch { }
                 }
+
+                string itemRefCfg = ReadRequestedRefConfig(item, args);
+                string itemRefDs = ReadRequestedRefDisplayState(item, args);
+                if (comp != null && (!string.IsNullOrEmpty(itemRefCfg) || !string.IsNullOrEmpty(itemRefDs)))
+                {
+                    if (SwHelper.SetComponentConfigurationAndDisplayState(comp, itemRefCfg, itemRefDs, out string appCfg, out string appDs, out string cfgErr))
+                    {
+                        entryRes["referenced_configuration"] = appCfg;
+                        entryRes["referenced_display_state"] = appDs;
+                    }
+                    else
+                    {
+                        entryRes["configuration_error"] = cfgErr;
+                    }
+                }
             }
 
             if (deferredPrincipalChecks.Count > 0)
@@ -953,7 +970,10 @@ namespace SolidWorksMcpServer.Tools
                         errorMsg = "Failed to open/read configuration from part_path: " + partPath;
                         return null;
                     }
-                    string cfgName = profile.ActiveConfig ?? "";
+                    string defaultCfgName = ReadRequestedRefConfig(args, null);
+                    if (string.IsNullOrEmpty(defaultCfgName))
+                        defaultCfgName = profile.ActiveConfig ?? "";
+                    string defaultRefDs = ReadRequestedRefDisplayState(args, null);
                     SwConnectionManager.ActivateDocumentSafe(app, doc);
 
                     int count = Math.Max(1, placements.Count);
@@ -966,6 +986,13 @@ namespace SolidWorksMcpServer.Tools
                         Dictionary<string, object> pDict = placements.Count > i
                             ? (placements[i] as Dictionary<string, object> ?? JsonHelper.DeserializeDict(JsonHelper.Serialize(placements[i])))
                             : null;
+                        string itemCfgName = ReadRequestedRefConfig(pDict, null);
+                        if (string.IsNullOrEmpty(itemCfgName))
+                            itemCfgName = defaultCfgName;
+                        string itemRefDs = ReadRequestedRefDisplayState(pDict, null);
+                        if (string.IsNullOrEmpty(itemRefDs))
+                            itemRefDs = defaultRefDs;
+
                         double[] posArr = pDict != null ? JsonHelper.GetDoubleArray(pDict, "position") : null;
                         double[] posM = posArr != null && posArr.Length >= 3
                             ? new[]
@@ -979,11 +1006,16 @@ namespace SolidWorksMcpServer.Tools
                         IComponent2 comp = assy.AddComponent5(
                             partPath,
                             (int)swAddComponentConfigOptions_e.swAddComponentConfigOptions_CurrentSelectedConfig,
-                            "", !string.IsNullOrEmpty(cfgName), cfgName, posM[0], posM[1], posM[2]);
+                            "", !string.IsNullOrEmpty(itemCfgName), itemCfgName, posM[0], posM[1], posM[2]);
                         if (comp == null)
                         {
                             failedPlacements++;
                             continue;
+                        }
+
+                        if (!string.IsNullOrEmpty(itemCfgName) || !string.IsNullOrEmpty(itemRefDs))
+                        {
+                            SwHelper.SetComponentConfigurationAndDisplayState(comp, itemCfgName, itemRefDs, out _, out _, out _);
                         }
 
                         ApplyPlacementTransform(comp, pDict, posM, profile, mathUtil, directTransformOnly: true);
@@ -1022,7 +1054,7 @@ namespace SolidWorksMcpServer.Tools
                     {
                         errorMsg = string.Format(CultureInfo.InvariantCulture,
                             "AddComponent5 returned null for all {0} placement(s) of '{1}' (config='{2}').",
-                            count, partPath, cfgName);
+                            count, partPath, defaultCfgName);
                         return null;
                     }
 
@@ -1035,7 +1067,7 @@ namespace SolidWorksMcpServer.Tools
                     {
                         action = action,
                         part_path = partPath,
-                        active_config = cfgName,
+                        active_config = defaultCfgName,
                         inserted_count = insertedNames.Count,
                         failed_placements = failedPlacements,
                         inserted_components = insertedNames,
@@ -1069,17 +1101,22 @@ namespace SolidWorksMcpServer.Tools
                 try
                 {
                     FastenerPartProfile profile = EnsurePartOpenForInsert(app, partPath, ensureAxis, out openedPartToClose);
-                    string cfgName = profile != null ? (profile.ActiveConfig ?? "") : "";
+                    string reqReplaceCfg = ReadRequestedRefConfig(args, null);
+                    string reqReplaceDs = ReadRequestedRefDisplayState(args, null);
+                    string cfgName = !string.IsNullOrEmpty(reqReplaceCfg)
+                        ? reqReplaceCfg
+                        : (profile != null ? (profile.ActiveConfig ?? "") : "");
                     SwConnectionManager.ActivateDocumentSafe(app, doc);
 
                     doc.ClearSelection2(true);
-                    int selCount = 0;
+                    List<IComponent2> selectedComps = new List<IComponent2>();
                     foreach (string cn in compNames)
                     {
                         IComponent2 c = AssemblyGeometryHelper.FindComponentByName(assy, cn);
-                        if (c != null && c.Select4(selCount > 0, null, false))
-                            selCount++;
+                        if (c != null && c.Select4(selectedComps.Count > 0, null, false))
+                            selectedComps.Add(c);
                     }
+                    int selCount = selectedComps.Count;
                     if (selCount == 0)
                     {
                         errorMsg = "None of the specified component_names were found in the assembly.";
@@ -1093,6 +1130,15 @@ namespace SolidWorksMcpServer.Tools
                         (int)swReplaceComponentsConfiguration_e.swReplaceComponentsConfiguration_ManuallySelect,
                         true);
                     doc.ClearSelection2(true);
+                    if (ok && (!string.IsNullOrEmpty(cfgName) || !string.IsNullOrEmpty(reqReplaceDs)))
+                    {
+                        foreach (string cn in compNames)
+                        {
+                            IComponent2 rc = AssemblyGeometryHelper.FindComponentByName(assy, cn);
+                            if (rc != null)
+                                SwHelper.SetComponentConfigurationAndDisplayState(rc, cfgName, reqReplaceDs, out _, out _, out _);
+                        }
+                    }
                     if (!deferRebuild) doc.EditRebuild3();
 
                     return new
@@ -1215,6 +1261,12 @@ namespace SolidWorksMcpServer.Tools
 
                     double[] posM = ResolvePositionMeters(comp, pDict, units);
                     ApplyPlacementTransform(comp, pDict, posM, null, mathUtil);
+                    string pRefCfg = ReadRequestedRefConfig(pDict, args);
+                    string pRefDs = ReadRequestedRefDisplayState(pDict, args);
+                    if (!string.IsNullOrEmpty(pRefCfg) || !string.IsNullOrEmpty(pRefDs))
+                    {
+                        SwHelper.SetComponentConfigurationAndDisplayState(comp, pRefCfg, pRefDs, out _, out _, out _);
+                    }
                     updated.Add(comp.Name2);
                 }
                 if (!deferRebuild) doc.EditRebuild3();
@@ -1314,6 +1366,11 @@ namespace SolidWorksMcpServer.Tools
                 };
             }
 
+            if (action == "set_configuration")
+            {
+                return ExecuteSetComponentConfigurations(doc, assy, args, deferRebuild, out errorMsg);
+            }
+
             if (action == "configure_bom_and_properties")
             {
                 return ExecuteConfigureBomAndProperties(app, doc, assy, args, deferRebuild, out errorMsg);
@@ -1321,6 +1378,147 @@ namespace SolidWorksMcpServer.Tools
 
             errorMsg = "Unsupported action: " + action;
             return null;
+        }
+
+        private static string ReadRequestedRefConfig(Dictionary<string, object> primary, Dictionary<string, object> fallback)
+        {
+            string v = null;
+            if (primary != null)
+                v = JsonHelper.GetString(primary, "referenced_configuration") ?? JsonHelper.GetString(primary, "configuration");
+            if (string.IsNullOrWhiteSpace(v) && fallback != null)
+                v = JsonHelper.GetString(fallback, "referenced_configuration") ?? JsonHelper.GetString(fallback, "configuration");
+            return (v ?? string.Empty).Trim();
+        }
+
+        private static string ReadRequestedRefDisplayState(Dictionary<string, object> primary, Dictionary<string, object> fallback)
+        {
+            string v = null;
+            if (primary != null)
+                v = JsonHelper.GetString(primary, "referenced_display_state") ?? JsonHelper.GetString(primary, "display_state");
+            if (string.IsNullOrWhiteSpace(v) && fallback != null)
+                v = JsonHelper.GetString(fallback, "referenced_display_state") ?? JsonHelper.GetString(fallback, "display_state");
+            return (v ?? string.Empty).Trim();
+        }
+
+        private static object ExecuteSetComponentConfigurations(
+            IModelDoc2 doc,
+            IAssemblyDoc assy,
+            Dictionary<string, object> args,
+            bool deferRebuild,
+            out string errorMsg)
+        {
+            errorMsg = null;
+            string topCfg = ReadRequestedRefConfig(args, null);
+            string topDs = ReadRequestedRefDisplayState(args, null);
+            List<string> topCompNames = JsonHelper.GetStringList(args, "component_names");
+
+            List<object> rawSpecs = new List<object>();
+            rawSpecs.AddRange(JsonHelper.GetList(args, "placements"));
+            rawSpecs.AddRange(JsonHelper.GetList(args, "component_properties"));
+            rawSpecs.AddRange(JsonHelper.GetList(args, "pose_and_mate_items"));
+
+            if (rawSpecs.Count == 0 && topCompNames.Count == 0)
+            {
+                errorMsg = "Provide component_names + referenced_configuration (or per-item placements/component_properties [{component_name, referenced_configuration, referenced_display_state}]) for action='set_configuration'.";
+                return null;
+            }
+
+            List<Dictionary<string, object>> updated = new List<Dictionary<string, object>>();
+            int failedCount = 0;
+
+            Action<List<string>, string, string> applyGroup = (patterns, reqCfg, reqDs) =>
+            {
+                if (patterns == null || patterns.Count == 0) return;
+                if (string.IsNullOrEmpty(reqCfg) && string.IsNullOrEmpty(reqDs))
+                {
+                    failedCount++;
+                    updated.Add(new Dictionary<string, object>
+                    {
+                        { "ok", false },
+                        { "requested_components", patterns },
+                        { "error", "Neither referenced_configuration nor referenced_display_state was specified." }
+                    });
+                    return;
+                }
+
+                List<IComponent2> matched = AssemblyGeometryHelper.ResolveComponentsMatching(assy, patterns, includeSuppressed: false);
+                if (matched.Count == 0)
+                {
+                    failedCount++;
+                    updated.Add(new Dictionary<string, object>
+                    {
+                        { "ok", false },
+                        { "requested_components", patterns },
+                        { "error", "No matching component(s) found in assembly." }
+                    });
+                    return;
+                }
+
+                foreach (IComponent2 comp in matched)
+                {
+                    if (SwHelper.SetComponentConfigurationAndDisplayState(comp, reqCfg, reqDs, out string appCfg, out string appDs, out string err))
+                    {
+                        updated.Add(new Dictionary<string, object>
+                        {
+                            { "ok", true },
+                            { "component_name", comp.Name2 },
+                            { "referenced_configuration", appCfg },
+                            { "referenced_display_state", appDs }
+                        });
+                    }
+                    else
+                    {
+                        failedCount++;
+                        updated.Add(new Dictionary<string, object>
+                        {
+                            { "ok", false },
+                            { "component_name", comp.Name2 },
+                            { "error", err }
+                        });
+                    }
+                }
+            };
+
+            if (rawSpecs.Count > 0)
+            {
+                foreach (object specObj in rawSpecs)
+                {
+                    Dictionary<string, object> item = specObj as Dictionary<string, object> ?? JsonHelper.DeserializeDict(JsonHelper.Serialize(specObj));
+                    if (item == null) continue;
+                    List<string> itemComps = JsonHelper.GetStringList(item, "component_names");
+                    string single = JsonHelper.GetString(item, "component_name");
+                    if (!string.IsNullOrWhiteSpace(single))
+                        itemComps.Add(single);
+                    string reqCfg = ReadRequestedRefConfig(item, args);
+                    string reqDs = ReadRequestedRefDisplayState(item, args);
+                    applyGroup(itemComps, reqCfg, reqDs);
+                }
+            }
+
+            if (topCompNames.Count > 0 && (!string.IsNullOrEmpty(topCfg) || !string.IsNullOrEmpty(topDs)))
+            {
+                applyGroup(topCompNames, topCfg, topDs);
+            }
+
+            if (!deferRebuild)
+            {
+                doc.EditRebuild3();
+                doc.GraphicsRedraw2();
+            }
+
+            if (updated.Count > 0 && failedCount == updated.Count)
+            {
+                errorMsg = JsonHelper.GetString(updated[0], "error", "Failed to set component configuration/display state.");
+                return null;
+            }
+
+            return new
+            {
+                action = "set_configuration",
+                updated_count = updated.Count - failedCount,
+                failed_count = failedCount,
+                components = updated
+            };
         }
 
         private static object ExecuteConfigureBomAndProperties(
@@ -1409,6 +1607,16 @@ namespace SolidWorksMcpServer.Tools
                                 else includedList.Add(mc.Name2);
                             }
                             catch { }
+                        }
+                    }
+
+                    string cpRefCfg = ReadRequestedRefConfig(cp, args);
+                    string cpRefDs = ReadRequestedRefDisplayState(cp, args);
+                    if (!string.IsNullOrEmpty(cpRefCfg) || !string.IsNullOrEmpty(cpRefDs))
+                    {
+                        foreach (IComponent2 mc in matchedComps)
+                        {
+                            SwHelper.SetComponentConfigurationAndDisplayState(mc, cpRefCfg, cpRefDs, out _, out _, out _);
                         }
                     }
 

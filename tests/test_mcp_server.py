@@ -997,12 +997,22 @@ class TestSolidWorksMcpStdioServer(unittest.TestCase):
 
         app_tool = next(t for t in tools if t["name"] == "sw_apply_appearance")
         for prop in (
+            "configuration",
+            "create_configuration_if_missing",
+            "link_display_states",
+            "display_state",
+            "clear_existing",
             "target_mode",
             "selection_scope",
+            "face_normal_filter",
             "texture_path",
             "board_columns",
+            "board_rows",
             "grain_direction",
+            "align_to_body_bbox",
             "vary_offsets",
+            "x_offset_in",
+            "y_offset_in",
             "allow_tiling",
             "color_hex",
             "sheen",
@@ -1012,7 +1022,11 @@ class TestSolidWorksMcpStdioServer(unittest.TestCase):
         ):
             self.assertIn(prop, app_tool["inputSchema"]["properties"])
         self.assertEqual(app_tool["inputSchema"]["properties"]["grain_direction"]["default"], "auto_long")
+        self.assertIn("parquet", app_tool["inputSchema"]["properties"]["grain_direction"]["enum"])
         self.assertEqual(app_tool["inputSchema"]["properties"]["selection_scope"]["default"], "ask")
+        self.assertTrue(app_tool["inputSchema"]["properties"]["create_configuration_if_missing"]["default"])
+        self.assertTrue(app_tool["inputSchema"]["properties"]["clear_existing"]["default"])
+        self.assertTrue(app_tool["inputSchema"]["properties"]["align_to_body_bbox"]["default"])
         self.assertTrue(app_tool["inputSchema"]["properties"]["vary_offsets"]["default"])
         self.assertTrue(app_tool["inputSchema"]["properties"]["preserve_viewport"]["default"])
 
@@ -1106,6 +1120,8 @@ class TestSolidWorksMcpStdioServer(unittest.TestCase):
 
         manage_tool = next(t for t in tools if t["name"] == "sw_manage_assembly_components")
         for prop in (
+            "referenced_configuration",
+            "referenced_display_state",
             "pose_and_mate_items",
             "top_level_only",
             "check_mate_health",
@@ -1118,6 +1134,7 @@ class TestSolidWorksMcpStdioServer(unittest.TestCase):
         manage_actions = set(manage_tool["inputSchema"]["properties"]["action"]["enum"])
         for req_action in (
             "move_to_folder",
+            "set_configuration",
             "delete_mates",
             "configure_bom_and_properties",
             "batch",
@@ -1938,6 +1955,190 @@ return new {{
         self.assertGreater(guard_idx, 0)
         guard_body = conn_cs[guard_idx:guard_idx + 1800]
         self.assertIn("if (IsRpcDisconnectOrServerCrash(ex, out _, out _))", guard_body)
+
+    def test_appearance_variants_box_mapping_uv_and_trampoline_abi(self) -> None:
+        dyn_cs = (REPO_ROOT / "src" / "SolidWorksMcpServer" / "Tools" / "DynamicCSharpTool.cs").read_text(encoding="utf-8")
+        asm_info = (REPO_ROOT / "src" / "SolidWorksMcpServer" / "Properties" / "AssemblyInfo.cs").read_text(encoding="utf-8")
+        csproj_txt = (REPO_ROOT / "src" / "SolidWorksMcpServer" / "SolidWorksMcpServer.csproj").read_text(encoding="utf-8")
+        skill_txt = (PLUGIN_ROOT / "skills" / "solidworks" / "SKILL.md").read_text(encoding="utf-8")
+
+        # 1. DynamicCSharpTool must not inject host-internal ClearInputDimValBaseline into DynamicSwScript,
+        # and SolidWorksMcpServer must stamp a unique AssemblyVersion("1.0.*") per build so .NET 4.8 CLR Fusion
+        # never collides hot-reloaded assemblies inside SwMcpTrampolineAddin.
+        self.assertNotIn("ClearInputDimValBaseline", dyn_cs)
+        self.assertIn("SuppressInputDimValRememberingBaseline", dyn_cs)
+        self.assertIn("RestoreInputDimValToBaseline", dyn_cs)
+        self.assertIn("TrampolineBridge.IsHelperAbiMismatch", dyn_cs)
+        self.assertIn('[assembly: AssemblyVersion("1.0.*")]', asm_info)
+        self.assertIn("<Deterministic>false</Deterministic>", csproj_txt)
+        self.assertIn("link_display_states", skill_txt)
+        self.assertIn("set_configuration", skill_txt)
+        self.assertIn("ReferencedDisplayState2", skill_txt)
+
+        if not MCP_EXE.exists():
+            raise unittest.SkipTest(f"MCP executable not built yet: {MCP_EXE}")
+
+        code = """
+var ver = typeof(AppearanceTools).Assembly.GetName().Version;
+bool abiMatchHit = TrampolineBridge.IsHelperAbiMismatch(
+    "System.MissingMethodException",
+    "Method not found: 'Void SolidWorksMcpServer.Core.SwConnectionManager.ClearInputDimValBaseline()'.");
+bool abiUserMissIgnored = TrampolineBridge.IsHelperAbiMismatch(
+    "System.InvalidOperationException",
+    "User script runtime failure");
+
+// 1-to-1 permutation without replacement across 3 distinct configuration seeds (when seed is omitted)
+int seed1 = AppearanceTools.ResolveEffectiveSeed(null, "Variant_1", null);
+int seed2 = AppearanceTools.ResolveEffectiveSeed(null, "Variant_2", null);
+int seed3 = AppearanceTools.ResolveEffectiveSeed(null, "Variant_3", null);
+int[] perm1 = AppearanceTools.BuildPermutationAssignment(9, 9, true, seed1);
+int[] perm2 = AppearanceTools.BuildPermutationAssignment(9, 9, true, seed2);
+int[] perm3 = AppearanceTools.BuildPermutationAssignment(9, 9, true, seed3);
+
+// Grid-offset 4"x4"x0.7874" Cumaru tile at X=[0.5..4.5], Y=[-4.5..-0.5], Z=[-0.7874..0]
+const double IN2M = 0.0254;
+double[] tileBox = new[] { 0.5 * IN2M, -4.5 * IN2M, -0.7874 * IN2M, 4.5 * IN2M, -0.5 * IN2M, 0.0 };
+var tilePlan = AppearanceTools.ComputeBoxMappingLayout(
+    tileBox, null, 4.0, 4.0, "auto_long", "vertical", 0.0, true, true, null, null, 0, new Random(seed1));
+var tileParquet0 = AppearanceTools.ComputeBoxMappingLayout(
+    tileBox, null, 4.0, 4.0, "parquet", "vertical", 0.0, true, true, null, null, 0, new Random(seed1));
+var tileParquet1 = AppearanceTools.ComputeBoxMappingLayout(
+    tileBox, null, 4.0, 4.0, "parquet", "vertical", 0.0, true, true, null, null, 1, new Random(seed1));
+
+// Unanchored mid-tile offset must flag a seam
+var badTilePlan = AppearanceTools.ComputeBoxMappingLayout(
+    tileBox, null, 4.0, 4.0, "auto_long", "vertical", 0.0, false, false, 2.0, 0.0, 0, new Random(1));
+
+// 41.5"x1"x11.5" Walnut table top at X=[-0.25..41.25], Y=[29.25..30.25], Z=[-11.25..0.25] with 48"x16" horizontal texture
+double[] tableBox = new[] { -0.25 * IN2M, 29.25 * IN2M, -11.25 * IN2M, 41.25 * IN2M, 30.25 * IN2M, 0.25 * IN2M };
+bool anyTableSeam = false;
+string tablePlane = "";
+for (int s = 1; s <= 40; s++)
+{
+    var tp = AppearanceTools.ComputeBoxMappingLayout(
+        tableBox, null, 48.0, 16.0, "auto_long", "horizontal", 0.0, true, true, null, null, 0, new Random(s * 97));
+    tablePlane = tp.PrimaryPlane;
+    if (tp.HasSeamU || tp.HasSeamV) anyTableSeam = true;
+}
+
+// 0.5"x13"x1" vertical Sapele stile (frame 1): must emit companion +90 deg YZ side-face grain plan
+double[] stileBox = new[] { 0.0, -13.0 * IN2M, -1.0 * IN2M, 0.5 * IN2M, 0.0, 0.0 };
+var stilePlan = AppearanceTools.ComputeBoxMappingLayout(
+    stileBox, null, 6.0, 24.0, "auto_long", "vertical", 0.0, true, true, null, null, 0, new Random(42));
+
+// 1"x3"x20" Z-long drawer side: MappingType=4 maps Z to V on both YZ and XZ, so vertical source image needs 0 deg
+double[] zRailBox = new[] { 0.0, 0.0, 0.0, 1.0 * IN2M, 3.0 * IN2M, 20.0 * IN2M };
+var zRailPlan = AppearanceTools.ComputeBoxMappingLayout(
+    zRailBox, null, 6.0, 24.0, "auto_long", "vertical", 0.0, true, true, null, null, 0, new Random(42));
+
+bool fnPlusX = AppearanceTools.MatchesFaceNormalVector(new[] { 1.0, 0.0, 0.0 }, "±x");
+bool fnMinusX = AppearanceTools.MatchesFaceNormalVector(new[] { -1.0, 0.0, 0.0 }, "±x");
+bool fnPlusZ = AppearanceTools.MatchesFaceNormalVector(new[] { 0.0, 0.0, 1.0 }, "±x");
+
+return new
+{
+    ver_build = ver.Build,
+    ver_rev = ver.Revision,
+    abiMatchHit,
+    abiUserMissIgnored,
+    perm1,
+    perm2,
+    perm3,
+    tile_x = tilePlan.XOffsetIn,
+    tile_y = tilePlan.YOffsetIn,
+    tile_rot = tilePlan.BodyRotationDeg,
+    tile_seam = tilePlan.HasSeamU || tilePlan.HasSeamV,
+    parquet_r0 = tileParquet0.BodyRotationDeg,
+    parquet_r1 = tileParquet1.BodyRotationDeg,
+    bad_tile_seam_u = badTilePlan.HasSeamU,
+    bad_tile_coord = badTilePlan.SeamCoordUIn,
+    tablePlane,
+    anyTableSeam,
+    stile_axis = stilePlan.ChosenGrainAxis3D,
+    stile_rot = stilePlan.BodyRotationDeg,
+    stile_yz_companion = stilePlan.NeedsYzSideFaceCompanion,
+    stile_yz_rot = stilePlan.YzCompanionRotationDeg,
+    stile_seam = stilePlan.HasSeamU || stilePlan.HasSeamV,
+    zrail_axis = zRailPlan.ChosenGrainAxis3D,
+    zrail_plane = zRailPlan.PrimaryPlane,
+    zrail_rot = zRailPlan.BodyRotationDeg,
+    zrail_yz_companion = zRailPlan.NeedsYzSideFaceCompanion,
+    fnPlusX,
+    fnMinusX,
+    fnPlusZ
+};
+""".strip()
+
+        reqs = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "sw_execute_csharp",
+                    "arguments": {"allow_disconnected": True, "code_body": code},
+                },
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "sw_inspect_helpers",
+                    "arguments": {"domain": "Assembly", "filter": "SetComponentConfigurationAndDisplayState"},
+                },
+            },
+        ]
+        resps = self._run_rpc_sequence(reqs)
+        by_id = {r["id"]: r for r in resps if "id" in r}
+        self.assertFalse(by_id[2]["result"]["isError"], by_id[2]["result"]["content"][0]["text"])
+        payload = json.loads(by_id[2]["result"]["content"][0]["text"])
+        if payload.get("spilled") and payload.get("saved_full_output_path"):
+            payload = json.loads(Path(payload["saved_full_output_path"]).read_text(encoding="utf-8"))
+        res = payload["result"]
+
+        self.assertGreater(res["ver_build"], 0, "AssemblyVersion('1.0.*') must produce a non-zero build number")
+        self.assertTrue(res["abiMatchHit"])
+        self.assertFalse(res["abiUserMissIgnored"])
+
+        for p in (res["perm1"], res["perm2"], res["perm3"]):
+            self.assertEqual(sorted(p), list(range(9)), f"Expected 1-to-1 permutation of 0..8 without replacement, got {p}")
+        self.assertNotEqual(res["perm1"], res["perm2"])
+        self.assertNotEqual(res["perm2"], res["perm3"])
+        self.assertNotEqual(res["perm1"], res["perm3"])
+
+        self.assertAlmostEqual(res["tile_x"], 0.5, places=4)
+        self.assertAlmostEqual(res["tile_y"], -4.5, places=4)
+        self.assertAlmostEqual(res["tile_rot"], 0.0, places=4)
+        self.assertFalse(res["tile_seam"])
+        self.assertAlmostEqual(res["parquet_r0"], 0.0, places=4)
+        self.assertAlmostEqual(res["parquet_r1"], 90.0, places=4)
+        self.assertTrue(res["bad_tile_seam_u"])
+        self.assertAlmostEqual(res["bad_tile_coord"], 2.0, places=2)
+
+        self.assertEqual(res["tablePlane"], "XZ")
+        self.assertFalse(res["anyTableSeam"])
+
+        self.assertEqual(res["stile_axis"], "Y")
+        self.assertAlmostEqual(res["stile_rot"], 0.0, places=4)
+        self.assertTrue(res["stile_yz_companion"])
+        self.assertAlmostEqual(res["stile_yz_rot"], 90.0, places=4)
+        self.assertFalse(res["stile_seam"])
+
+        self.assertEqual(res["zrail_axis"], "Z")
+        self.assertEqual(res["zrail_plane"], "YZ")
+        self.assertAlmostEqual(res["zrail_rot"], 0.0, places=4)
+        self.assertFalse(res["zrail_yz_companion"])
+
+        self.assertTrue(res["fnPlusX"])
+        self.assertTrue(res["fnMinusX"])
+        self.assertFalse(res["fnPlusZ"])
+
+        self.assertFalse(by_id[3]["result"]["isError"], by_id[3]["result"]["content"][0]["text"])
+        helper_text = by_id[3]["result"]["content"][0]["text"]
+        self.assertIn("SetComponentConfigurationAndDisplayState", helper_text)
 
 
 if __name__ == "__main__":

@@ -3679,6 +3679,110 @@ namespace SolidWorksMcpServer.Tools
             if (doc == null) return false;
             return force ? doc.ForceRebuild3(false) : doc.EditRebuild3();
         }
+
+        /// <summary>Sets an assembly component's ReferencedConfiguration and syncs ReferencedDisplayState2 to the configuration's linked/active Display State.</summary>
+        public static bool SetComponentConfigurationAndDisplayState(
+            IComponent2 comp,
+            string referencedConfiguration,
+            string referencedDisplayState,
+            out string appliedConfiguration,
+            out string appliedDisplayState,
+            out string errorMessage)
+        {
+            appliedConfiguration = string.Empty;
+            appliedDisplayState = string.Empty;
+            errorMessage = null;
+
+            if (comp == null)
+            {
+                errorMessage = "Component is null.";
+                return false;
+            }
+
+            IModelDoc2 compDoc = null;
+            try { compDoc = comp.GetModelDoc2() as IModelDoc2; } catch { }
+
+            string reqCfg = (referencedConfiguration ?? string.Empty).Trim();
+            string reqDs = (referencedDisplayState ?? string.Empty).Trim();
+
+            if (!string.IsNullOrEmpty(reqCfg))
+            {
+                string[] availCfgs = compDoc != null
+                    ? AppearanceTools.AsStringArray(compDoc.GetConfigurationNames())
+                    : AppearanceTools.AsStringArray(comp.GetConfigurationNames());
+
+                if (availCfgs.Length > 0)
+                {
+                    string matchedCfg = null;
+                    foreach (string c in availCfgs)
+                    {
+                        if (string.Equals(c, reqCfg, StringComparison.OrdinalIgnoreCase))
+                        {
+                            matchedCfg = c;
+                            break;
+                        }
+                    }
+                    if (string.IsNullOrEmpty(matchedCfg))
+                    {
+                        errorMessage = string.Format(
+                            "Configuration '{0}' does not exist on component '{1}' (available: [{2}]).",
+                            reqCfg, comp.Name2, string.Join(", ", availCfgs));
+                        return false;
+                    }
+                    reqCfg = matchedCfg;
+                }
+
+                comp.ReferencedConfiguration = reqCfg;
+                appliedConfiguration = comp.ReferencedConfiguration ?? reqCfg;
+            }
+            else
+            {
+                try { appliedConfiguration = comp.ReferencedConfiguration ?? string.Empty; } catch { }
+            }
+
+            IConfiguration targetCfgObj = null;
+            if (compDoc != null && !string.IsNullOrEmpty(appliedConfiguration))
+            {
+                try { targetCfgObj = compDoc.GetConfigurationByName(appliedConfiguration) as IConfiguration; } catch { }
+            }
+
+            string[] cfgDisplayStates = targetCfgObj != null
+                ? AppearanceTools.AsStringArray(targetCfgObj.GetDisplayStates())
+                : new string[0];
+
+            string dsToApply = null;
+            if (!string.IsNullOrEmpty(reqDs))
+            {
+                string matchedDs = null;
+                foreach (string d in cfgDisplayStates)
+                {
+                    if (string.Equals(d, reqDs, StringComparison.OrdinalIgnoreCase))
+                    {
+                        matchedDs = d;
+                        break;
+                    }
+                }
+                dsToApply = matchedDs ?? reqDs;
+            }
+            else if (cfgDisplayStates.Length > 0)
+            {
+                // Per SOLIDWORKS API IConfiguration::GetDisplayStates spec, index 0 is always the active/linked Display State.
+                dsToApply = cfgDisplayStates[0];
+            }
+
+            if (!string.IsNullOrEmpty(dsToApply))
+            {
+                try { comp.ReferencedDisplayState2 = dsToApply; } catch { }
+                try { comp.SetReferencedDisplayStates(dsToApply, (int)swDisplayStateOpts_e.swThisDisplayState, null); } catch { }
+                try { appliedDisplayState = comp.ReferencedDisplayState2 ?? dsToApply; } catch { appliedDisplayState = dsToApply; }
+            }
+            else
+            {
+                try { appliedDisplayState = comp.ReferencedDisplayState2 ?? string.Empty; } catch { }
+            }
+
+            return true;
+        }
     }
 
     /// <summary>Fluent 2D sketch drawing scope with explicit mm/in/m units inside an active SOLIDWORKS sketch.</summary>

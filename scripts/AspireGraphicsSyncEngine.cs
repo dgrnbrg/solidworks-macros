@@ -712,6 +712,8 @@ namespace SolidWorksMacros.AspireSync
         public double MeanB;
         public double MeanLuma;
         public double ColLumaSpread;
+        public double DarkFraction;
+        public double SapwoodFraction;
     }
 
     public static class BubingaPanelChopper
@@ -1033,6 +1035,8 @@ namespace SolidWorksMacros.AspireSync
                 double sumR = 0.0, sumG = 0.0, sumB = 0.0;
                 double[] colLuma = new double[cols];
                 int total = 0;
+                int darkCnt = 0;
+                int sapCnt = 0;
                 for (int c = 0; c < cols; c++)
                 {
                     int x = Math.Max(0, Math.Min(w - 1, (int)((c + 0.5) * w / cols)));
@@ -1042,7 +1046,10 @@ namespace SolidWorksMacros.AspireSync
                         int y = Math.Max(0, Math.Min(h - 1, (int)((r + 0.5) * h / rows)));
                         Color px = bmp.GetPixel(x, y);
                         sumR += px.R; sumG += px.G; sumB += px.B;
-                        cSum += 0.299 * px.R + 0.587 * px.G + 0.114 * px.B;
+                        double luma = 0.299 * px.R + 0.587 * px.G + 0.114 * px.B;
+                        cSum += luma;
+                        if (luma < 38.0) darkCnt++;
+                        if (luma > 125.0) sapCnt++;
                         total++;
                     }
                     colLuma[c] = cSum / rows;
@@ -1051,6 +1058,8 @@ namespace SolidWorksMacros.AspireSync
                 spec.MeanG = sumG / Math.Max(1, total);
                 spec.MeanB = sumB / Math.Max(1, total);
                 spec.MeanLuma = 0.299 * spec.MeanR + 0.587 * spec.MeanG + 0.114 * spec.MeanB;
+                spec.DarkFraction = (double)darkCnt / Math.Max(1, total);
+                spec.SapwoodFraction = (double)sapCnt / Math.Max(1, total);
                 Array.Sort(colLuma);
                 int loIdx = Math.Max(0, (int)(cols * 0.1));
                 int hiIdx = Math.Min(cols - 1, (int)(cols * 0.9));
@@ -2515,10 +2524,34 @@ namespace SolidWorksMacros.AspireSync
                 return;
             }
 
-            List<PanelStripSpec> panels = BubingaPanelChopper.EnsureChoppedPanels(texCfg, exportDir);
-            if (panels.Count == 0)
+            List<PanelStripSpec> allPanels = BubingaPanelChopper.EnsureChoppedPanels(texCfg, exportDir);
+            if (allPanels.Count == 0)
             {
                 throw new InvalidOperationException("No Bubinga panel strips were generated or configured under texture.panel_sheets.");
+            }
+
+            // Optional global heartwood uniformity filter (avoids very dark streaks & pale sapwood on all bodies)
+            double pLumaMin = GetDouble(texCfg, "panel_luma_min", 0.0);
+            double pLumaMax = GetDouble(texCfg, "panel_luma_max", 255.0);
+            double pMaxColSpread = GetDouble(texCfg, "panel_max_col_spread", 255.0);
+            double pMaxDarkFrac = GetDouble(texCfg, "panel_max_dark_fraction", 1.0);
+            double pMaxSapFrac = GetDouble(texCfg, "panel_max_sapwood_fraction", 1.0);
+
+            List<PanelStripSpec> panels = new List<PanelStripSpec>();
+            foreach (PanelStripSpec ps in allPanels)
+            {
+                if (ps.MeanLuma >= pLumaMin &&
+                    ps.MeanLuma <= pLumaMax &&
+                    ps.ColLumaSpread <= pMaxColSpread &&
+                    ps.DarkFraction <= pMaxDarkFrac &&
+                    ps.SapwoodFraction <= pMaxSapFrac)
+                {
+                    panels.Add(ps);
+                }
+            }
+            if (panels.Count < 3)
+            {
+                panels = allPanels;
             }
             if (report != null) report.PanelStripsCount = panels.Count;
 

@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using SolidWorks.Interop.sldworks;
 using SolidWorks.Interop.swconst;
 using SolidWorksMcpServer.Core;
@@ -14,13 +16,40 @@ namespace SolidWorksMcpServer.Tools
 {
     /// <summary>
     /// Fast, native 1-call appearance and texturing tool (sw_apply_appearance) with
-    /// selection-aware face/body disambiguation, automatic long-ways wood grain alignment,
-    /// multi-board sheet slicing, non-repetitive offset variation, seam checks, and viewport preservation.
+    /// configuration + linked Display State isolation, selection-aware face/body disambiguation,
+    /// 3D Box-Mapping wood grain alignment (including companion +90 deg YZ side-face grain fix),
+    /// without-replacement slice permutation, per-body bounding-box UV anchoring, seam checks,
+    /// and viewport preservation.
     /// </summary>
     public static class AppearanceTools
     {
         private const double IN_TO_M = 0.0254;
         private const double M_TO_IN = 39.37007874015748;
+        private const double RAD_TO_DEG = 180.0 / Math.PI;
+        private const double SEAM_EPS_IN = 0.05;
+
+        public sealed class BoxMappingPlan
+        {
+            public string PrimaryPlane;
+            public string ChosenGrainAxis3D;
+            public double BodyRotationDeg;
+            public bool NeedsYzSideFaceCompanion;
+            public double YzCompanionRotationDeg;
+            public double XOffsetIn;
+            public double YOffsetIn;
+            public double YzXOffsetIn;
+            public double YzYOffsetIn;
+            public double TexPeriodUIn;
+            public double TexPeriodVIn;
+            public double BodySpanUIn;
+            public double BodySpanVIn;
+            public bool HasSeamU;
+            public bool HasSeamV;
+            public double? SeamCoordUIn;
+            public double? SeamCoordVIn;
+            public double ShortfallUIn;
+            public double ShortfallVIn;
+        }
 
         private static readonly Dictionary<string, string> BuiltInP2mPresets = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -40,9 +69,15 @@ namespace SolidWorksMcpServer.Tools
             Dictionary<string, object> props = new Dictionary<string, object>
             {
                 { "target_doc", JsonHelper.Prop("string", "Doc title/path.") },
+                { "configuration", JsonHelper.Prop("string", "Part configuration to activate/create.") },
+                { "create_configuration_if_missing", JsonHelper.Prop("boolean", "Create configuration if missing.", true) },
+                { "link_display_states", JsonHelper.Prop("boolean", "Link display states to configurations.") },
+                { "display_state", JsonHelper.Prop("string", "Display state to activate/create.") },
+                { "clear_existing", JsonHelper.Prop("boolean", "Clear prior appearances on targets in display state.", true) },
                 { "target_mode", JsonHelper.Prop("string", "Target scope.", "selection", new[] { "selection", "bodies", "faces", "features", "folder", "all_untextured", "part" }) },
                 { "selection_scope", JsonHelper.Prop("string", "When faces are selected: ask, faces, or bodies.", "ask", new[] { "ask", "faces", "bodies" }) },
                 { "targets", JsonHelper.ArrayProp("string", "Body, feature, or folder names.") },
+                { "face_normal_filter", JsonHelper.Prop("string", "Face normal filter (+x,-x,±x,+y,-y,±y,+z,-z,±z).") },
                 { "texture_path", JsonHelper.Prop("string", "Image texture path.") },
                 { "texture_paths", JsonHelper.ArrayProp("string", "Pool of texture image paths.") },
                 { "board_columns", JsonHelper.Prop("integer", "Slice multi-board sheet into N vertical strips.") },
@@ -52,11 +87,14 @@ namespace SolidWorksMcpServer.Tools
                 { "height_in", JsonHelper.Prop("number", "Texture height (in).") },
                 { "width_mm", JsonHelper.Prop("number", "Texture width (mm).") },
                 { "height_mm", JsonHelper.Prop("number", "Texture height (mm).") },
-                { "grain_direction", JsonHelper.Prop("string", "Wood grain alignment.", "auto_long", new[] { "auto_long", "horizontal", "vertical", "angle" }) },
+                { "grain_direction", JsonHelper.Prop("string", "Wood grain alignment.", "auto_long", new[] { "auto_long", "horizontal", "vertical", "parquet", "angle" }) },
                 { "source_grain_axis", JsonHelper.Prop("string", "Grain axis in source image.", "vertical", new[] { "vertical", "horizontal", "none" }) },
                 { "rotation_deg", JsonHelper.Prop("number", "Explicit angle (deg) when grain_direction=angle.") },
                 { "rotate_delta_deg", JsonHelper.Prop("number", "Rotate existing appearance by +delta deg.") },
-                { "vary_offsets", JsonHelper.Prop("boolean", "Vary X/Y offsets & slice picks to avoid repetition.", true) },
+                { "align_to_body_bbox", JsonHelper.Prop("boolean", "Anchor UV to target bbox to avoid seams.", true) },
+                { "vary_offsets", JsonHelper.Prop("boolean", "Vary X/Y offsets & slice picks without replacement.", true) },
+                { "x_offset_in", JsonHelper.Prop("number", "Explicit horizontal UV offset (in).") },
+                { "y_offset_in", JsonHelper.Prop("number", "Explicit vertical UV offset (in).") },
                 { "allow_tiling", JsonHelper.Prop("boolean", "Allow mid-part seams without seam_warnings.", false) },
                 { "seed", JsonHelper.Prop("integer", "Optional RNG seed for variation.") },
                 { "color_hex", JsonHelper.Prop("string", "Solid color hex (e.g. #C6E3E8).") },
@@ -70,7 +108,7 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_apply_appearance",
-                Description = "Fast 1-call texture/color appearance on selected or named bodies/faces/features with auto long-ways wood grain, offset variation, seam checks, and viewport preservation.",
+                Description = "Fast 1-call texture/color appearance on selected or named bodies/faces/features with config/linked display states, auto wood grain, BBox UV anchoring, and viewport preservation.",
                 InputSchema = JsonHelper.Schema(props),
                 Handler = args => HandleApplyAppearance(swMgr, args)
             });
@@ -89,7 +127,29 @@ namespace SolidWorksMcpServer.Tools
             public string Kind; // "body", "face", "feature", "part"
             public string Name;
             public double[] BoxM;
-            public double[] Normal; // non-null for faces
+            public double[] Normal; // non-null for planar faces
+        }
+
+        private sealed class ClonedMaterialSnapshot
+        {
+            public string FileName;
+            public string TextureFilename;
+            public int MappingType;
+            public bool FixedAspectRatio;
+            public double Width;
+            public double Height;
+            public double RotationDeg;
+            public double XPosition;
+            public double YPosition;
+            public bool DoubleSided;
+            public double Ambient;
+            public double Diffuse;
+            public double Specular;
+            public double Glossy;
+            public double Reflectivity;
+            public int ColorForm;
+            public int PrimaryColor;
+            public List<object> SurvivingEntities;
         }
 
         private static ViewportSnapshot CaptureViewport(IModelDoc2 doc)
@@ -135,16 +195,47 @@ namespace SolidWorksMcpServer.Tools
             ViewportSnapshot vpSnap = preserveViewport ? CaptureViewport(doc) : null;
 
             List<string> explicitTargets = JsonHelper.GetStringList(args, "targets");
+            string faceNormalFilter = JsonHelper.GetString(args, "face_normal_filter");
             string targetMode = (JsonHelper.GetString(args, "target_mode") ?? string.Empty).Trim().ToLowerInvariant();
             if (string.IsNullOrEmpty(targetMode))
-                targetMode = explicitTargets.Count > 0 ? "bodies" : "selection";
+            {
+                if (!string.IsNullOrWhiteSpace(faceNormalFilter))
+                    targetMode = "faces";
+                else
+                    targetMode = explicitTargets.Count > 0 ? "bodies" : "selection";
+            }
             string selectionScope = (JsonHelper.GetString(args, "selection_scope", "ask") ?? "ask").Trim().ToLowerInvariant();
 
-            // 1. Resolve targets BEFORE touching selection
-            List<ResolvedTarget> targets = ResolveTargets(app, doc, targetMode, selectionScope, explicitTargets, out Dictionary<string, object> clarificationPayload);
+            // 1. If targetMode == "selection", check face vs. body clarification BEFORE mutating configurations
+            if (targetMode == "selection")
+            {
+                List<ResolvedTarget> preCheck = ResolveTargets(app, doc, targetMode, selectionScope, explicitTargets, faceNormalFilter, out Dictionary<string, object> preClarify);
+                if (preClarify != null)
+                    return McpToolResult.JsonText(preClarify, isError: false);
+            }
+
+            // 2. Prepare configuration & linked Display State (if requested) before acquiring final body/face COM handles
+            if (!PrepareConfigurationAndDisplayState(
+                doc,
+                args,
+                out string activeConfigName,
+                out string activeDisplayStateName,
+                out bool linkedDisplayStates,
+                out bool configurationCreated,
+                out bool displayStateCreated,
+                out string cfgError))
+            {
+                return McpToolResult.JsonText(new Dictionary<string, object>
+                {
+                    { "applied", false },
+                    { "error", cfgError }
+                }, isError: true);
+            }
+
+            // 3. Resolve targets in active configuration
+            List<ResolvedTarget> targets = ResolveTargets(app, doc, targetMode, selectionScope, explicitTargets, faceNormalFilter, out Dictionary<string, object> clarificationPayload);
             if (clarificationPayload != null)
             {
-                // Keep user selection intact!
                 return McpToolResult.JsonText(clarificationPayload, isError: false);
             }
 
@@ -154,22 +245,25 @@ namespace SolidWorksMcpServer.Tools
                 {
                     { "applied", false },
                     { "error", "No matching targets resolved. Highlight faces/bodies in SOLIDWORKS or pass target_mode + targets." },
-                    { "target_mode", targetMode }
+                    { "target_mode", targetMode },
+                    { "configuration", activeConfigName },
+                    { "display_state", activeDisplayStateName }
                 }, isError: true);
             }
 
-            // 2. Check rotate_delta_deg mode (in-place rotation of existing appearance)
+            // 4. Check rotate_delta_deg mode (in-place rotation of existing appearance)
             double? rotateDelta = JsonHelper.GetNullableDouble(args, "rotate_delta_deg");
             List<Dictionary<string, object>> appliedLog = new List<Dictionary<string, object>>();
             List<Dictionary<string, object>> seamWarnings = new List<Dictionary<string, object>>();
+            int clearedCount = 0;
 
             if (rotateDelta.HasValue)
             {
-                RotateExistingAppearances(app, doc, targets, rotateDelta.Value, appliedLog);
+                RotateExistingAppearances(app, doc, targets, rotateDelta.Value, activeDisplayStateName, appliedLog);
             }
             else
             {
-                // 3. Resolve appearance source (image texture(s), solid color, or built-in .p2m preset)
+                // 5. Validate appearance source BEFORE clearing prior appearances
                 string colorHex = JsonHelper.GetString(args, "color_hex");
                 string sheen = (JsonHelper.GetString(args, "sheen", "satin") ?? "satin").Trim().ToLowerInvariant();
                 string p2mPreset = JsonHelper.GetString(args, "p2m_preset");
@@ -178,23 +272,7 @@ namespace SolidWorksMcpServer.Tools
                 if (!string.IsNullOrWhiteSpace(singleTex) && texPool.Count == 0)
                     texPool.Add(singleTex);
 
-                bool copyToProject = JsonHelper.GetBool(args, "copy_to_project", true);
-                int boardCols = JsonHelper.GetInt(args, "board_columns", 0);
-                int boardRows = JsonHelper.GetInt(args, "board_rows", 0);
-
-                if (texPool.Count > 0)
-                {
-                    ApplyImageTextures(app, doc, args, targets, texPool, copyToProject, boardCols, boardRows, sheen, p2mPreset, appliedLog, seamWarnings);
-                }
-                else if (!string.IsNullOrWhiteSpace(colorHex))
-                {
-                    ApplySolidColor(app, doc, targets, colorHex, sheen, p2mPreset, appliedLog);
-                }
-                else if (!string.IsNullOrWhiteSpace(p2mPreset))
-                {
-                    ApplyP2mPreset(app, doc, targets, p2mPreset, sheen, appliedLog);
-                }
-                else
+                if (texPool.Count == 0 && string.IsNullOrWhiteSpace(colorHex) && string.IsNullOrWhiteSpace(p2mPreset))
                 {
                     return McpToolResult.JsonText(new Dictionary<string, object>
                     {
@@ -202,8 +280,45 @@ namespace SolidWorksMcpServer.Tools
                         { "error", "Provide texture_path/texture_paths, color_hex, p2m_preset, or rotate_delta_deg." }
                     }, isError: true);
                 }
+
+                if (JsonHelper.GetBool(args, "clear_existing", true))
+                {
+                    clearedCount = ClearTargetAppearancesInDisplayState(app, doc, targets, activeDisplayStateName);
+                }
+
+                bool copyToProject = JsonHelper.GetBool(args, "copy_to_project", true);
+                int boardCols = JsonHelper.GetInt(args, "board_columns", 0);
+                int boardRows = JsonHelper.GetInt(args, "board_rows", 0);
+
+                if (texPool.Count > 0)
+                {
+                    ApplyImageTextures(
+                        app,
+                        doc,
+                        args,
+                        targets,
+                        texPool,
+                        copyToProject,
+                        boardCols,
+                        boardRows,
+                        sheen,
+                        p2mPreset,
+                        activeConfigName,
+                        activeDisplayStateName,
+                        appliedLog,
+                        seamWarnings);
+                }
+                else if (!string.IsNullOrWhiteSpace(colorHex))
+                {
+                    ApplySolidColor(app, doc, targets, colorHex, sheen, p2mPreset, activeDisplayStateName, appliedLog);
+                }
+                else
+                {
+                    ApplyP2mPreset(app, doc, targets, p2mPreset, sheen, activeDisplayStateName, appliedLog);
+                }
             }
 
+            try { doc.Extension.UpdateRenderMaterialsInSceneGraph(true); } catch { }
             doc.ClearSelection2(true);
             doc.GraphicsRedraw2();
 
@@ -218,6 +333,12 @@ namespace SolidWorksMcpServer.Tools
             {
                 { "applied", true },
                 { "document", doc.GetTitle() },
+                { "configuration", activeConfigName },
+                { "configuration_created", configurationCreated },
+                { "display_state", activeDisplayStateName },
+                { "display_state_created", displayStateCreated },
+                { "linked_display_states", linkedDisplayStates },
+                { "cleared_prior_materials", clearedCount },
                 { "target_mode", targetMode },
                 { "applied_count", appliedLog.Count },
                 { "items", appliedLog },
@@ -238,12 +359,448 @@ namespace SolidWorksMcpServer.Tools
             return result;
         }
 
+        internal static string[] AsStringArray(object comArray)
+        {
+            if (comArray == null) return new string[0];
+            if (comArray is string[] sa) return sa.Where(s => !string.IsNullOrEmpty(s)).ToArray();
+            if (comArray is object[] oa)
+            {
+                return oa
+                    .Select(x => x != null ? x.ToString() : null)
+                    .Where(s => !string.IsNullOrEmpty(s))
+                    .ToArray();
+            }
+            return new string[0];
+        }
+
+        private static bool PrepareConfigurationAndDisplayState(
+            IModelDoc2 doc,
+            Dictionary<string, object> args,
+            out string activeConfigName,
+            out string activeDisplayStateName,
+            out bool linkedDisplayStates,
+            out bool configurationCreated,
+            out bool displayStateCreated,
+            out string errorMessage)
+        {
+            activeConfigName = string.Empty;
+            activeDisplayStateName = string.Empty;
+            linkedDisplayStates = false;
+            configurationCreated = false;
+            displayStateCreated = false;
+            errorMessage = null;
+
+            IConfigurationManager cfgMgr = doc.ConfigurationManager;
+            string reqConfig = (JsonHelper.GetString(args, "configuration") ?? string.Empty).Trim();
+            string reqDisplayState = (JsonHelper.GetString(args, "display_state") ?? string.Empty).Trim();
+            bool createIfMissing = JsonHelper.GetBool(args, "create_configuration_if_missing", true);
+            bool hasExplicitLink = args != null && args.ContainsKey("link_display_states");
+            bool wantLink = hasExplicitLink
+                ? JsonHelper.GetBool(args, "link_display_states", true)
+                : !string.IsNullOrEmpty(reqConfig);
+
+            // 1. Set LinkDisplayStatesToConfigurations BEFORE creating any new configuration
+            // so SOLIDWORKS automatically allocates a dedicated linked Display State per configuration.
+            if (cfgMgr != null && (hasExplicitLink || !string.IsNullOrEmpty(reqConfig)))
+            {
+                try { cfgMgr.LinkDisplayStatesToConfigurations = wantLink; } catch { }
+                try { doc.Extension.LinkedDisplayState = wantLink; } catch { }
+            }
+
+            // 2. Activate or create requested configuration
+            if (!string.IsNullOrEmpty(reqConfig))
+            {
+                string[] allCfgs = AsStringArray(doc.GetConfigurationNames());
+                string existingMatch = allCfgs.FirstOrDefault(c => string.Equals(c, reqConfig, StringComparison.OrdinalIgnoreCase));
+                if (!string.IsNullOrEmpty(existingMatch))
+                {
+                    if (!string.Equals(cfgMgr?.ActiveConfiguration?.Name, existingMatch, StringComparison.OrdinalIgnoreCase))
+                    {
+                        doc.ShowConfiguration2(existingMatch);
+                    }
+                }
+                else
+                {
+                    if (!createIfMissing)
+                    {
+                        errorMessage = string.Format(
+                            "Configuration '{0}' does not exist in '{1}'. Available: [{2}]. Pass create_configuration_if_missing=true to create it.",
+                            reqConfig, doc.GetTitle(), string.Join(", ", allCfgs));
+                        return false;
+                    }
+
+                    IConfiguration created = null;
+                    if (cfgMgr != null)
+                    {
+                        try
+                        {
+                            created = cfgMgr.AddConfiguration2(reqConfig, reqConfig, "", 0, "", "", true);
+                        }
+                        catch { }
+                    }
+                    if (created == null)
+                    {
+                        try
+                        {
+                            created = doc.AddConfiguration3(reqConfig, reqConfig, "", 0) as IConfiguration;
+                        }
+                        catch { }
+                    }
+
+                    doc.ShowConfiguration2(reqConfig);
+                    if (created == null && !string.Equals(cfgMgr?.ActiveConfiguration?.Name, reqConfig, StringComparison.OrdinalIgnoreCase))
+                    {
+                        errorMessage = string.Format("Failed to create or activate configuration '{0}' in '{1}'.", reqConfig, doc.GetTitle());
+                        return false;
+                    }
+                    configurationCreated = true;
+                }
+            }
+
+            IConfiguration activeCfg = cfgMgr?.ActiveConfiguration;
+            activeConfigName = activeCfg?.Name ?? string.Empty;
+
+            // 3. Activate or isolate Display State on the active configuration
+            if (activeCfg != null)
+            {
+                string[] cfgDs = AsStringArray(activeCfg.GetDisplayStates());
+                string currentDs = cfgDs.Length > 0 ? cfgDs[0] : string.Empty;
+
+                if (!string.IsNullOrEmpty(reqDisplayState))
+                {
+                    string dsMatch = cfgDs.FirstOrDefault(d => string.Equals(d, reqDisplayState, StringComparison.OrdinalIgnoreCase));
+                    if (!string.IsNullOrEmpty(dsMatch))
+                    {
+                        if (!string.Equals(currentDs, dsMatch, StringComparison.OrdinalIgnoreCase))
+                            activeCfg.ApplyDisplayState(dsMatch);
+                    }
+                    else
+                    {
+                        if (activeCfg.CreateDisplayState(reqDisplayState))
+                        {
+                            activeCfg.ApplyDisplayState(reqDisplayState);
+                            displayStateCreated = true;
+                        }
+                    }
+                }
+                else if (wantLink && !string.IsNullOrEmpty(currentDs))
+                {
+                    // Guard against pre-existing configurations that were created while LinkDisplayStatesToConfigurations=false
+                    // and therefore still share the exact same Display State name with another configuration.
+                    bool sharedWithOtherConfig = false;
+                    foreach (string otherCfgName in AsStringArray(doc.GetConfigurationNames()))
+                    {
+                        if (string.Equals(otherCfgName, activeConfigName, StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        IConfiguration otherCfg = doc.GetConfigurationByName(otherCfgName) as IConfiguration;
+                        if (otherCfg == null) continue;
+                        string[] otherDs = AsStringArray(otherCfg.GetDisplayStates());
+                        if (otherDs.Any(d => string.Equals(d, currentDs, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            sharedWithOtherConfig = true;
+                            break;
+                        }
+                    }
+
+                    if (sharedWithOtherConfig)
+                    {
+                        string dedicatedDs = MakeUniqueDisplayStateName(doc, activeConfigName + "_DS");
+                        if (activeCfg.CreateDisplayState(dedicatedDs))
+                        {
+                            activeCfg.ApplyDisplayState(dedicatedDs);
+                            displayStateCreated = true;
+                        }
+                    }
+                }
+
+                string[] refreshedDs = AsStringArray(activeCfg.GetDisplayStates());
+                activeDisplayStateName = refreshedDs.Length > 0 ? refreshedDs[0] : currentDs;
+            }
+
+            if (cfgMgr != null)
+            {
+                try { linkedDisplayStates = cfgMgr.LinkDisplayStatesToConfigurations; } catch { linkedDisplayStates = wantLink; }
+            }
+            return true;
+        }
+
+        private static string MakeUniqueDisplayStateName(IModelDoc2 doc, string baseName)
+        {
+            HashSet<string> used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string cfgName in AsStringArray(doc.GetConfigurationNames()))
+            {
+                IConfiguration cfg = doc.GetConfigurationByName(cfgName) as IConfiguration;
+                if (cfg == null) continue;
+                foreach (string ds in AsStringArray(cfg.GetDisplayStates()))
+                    used.Add(ds);
+            }
+
+            if (!used.Contains(baseName))
+                return baseName;
+
+            for (int i = 2; i < 1000; i++)
+            {
+                string cand = baseName + "_" + i;
+                if (!used.Contains(cand))
+                    return cand;
+            }
+            return baseName + "_" + Guid.NewGuid().ToString("N").Substring(0, 6);
+        }
+
+        private static void AddRenderMaterialToActiveDisplayState(
+            IModelDocExtension ext,
+            RenderMaterial rm,
+            string activeDisplayStateName,
+            out int id1,
+            out int id2)
+        {
+            id1 = 0;
+            id2 = 0;
+            bool ok = false;
+            if (!string.IsNullOrWhiteSpace(activeDisplayStateName))
+            {
+                try
+                {
+                    ok = ext.AddDisplayStateSpecificRenderMaterial(
+                        rm,
+                        (int)swDisplayStateOpts_e.swSpecifyDisplayState,
+                        new string[] { activeDisplayStateName },
+                        out id1,
+                        out id2);
+                }
+                catch
+                {
+                    ok = false;
+                }
+            }
+            if (!ok)
+            {
+                ext.AddDisplayStateSpecificRenderMaterial(
+                    rm,
+                    (int)swDisplayStateOpts_e.swThisDisplayState,
+                    null,
+                    out id1,
+                    out id2);
+            }
+        }
+
+        private static int ClearTargetAppearancesInDisplayState(
+            ISldWorks app,
+            IModelDoc2 doc,
+            List<ResolvedTarget> targets,
+            string activeDisplayStateName)
+        {
+            if (doc == null || targets == null || targets.Count == 0)
+                return 0;
+
+            bool matchesPartRoot = targets.Any(t => t.Kind == "part");
+            HashSet<string> targetBodyNames = new HashSet<string>(
+                targets.Where(t => t.Kind == "body" && !string.IsNullOrEmpty(t.Name)).Select(t => t.Name),
+                StringComparer.OrdinalIgnoreCase);
+            HashSet<string> targetFeatureNames = new HashSet<string>(
+                targets.Where(t => t.Kind == "feature" && !string.IsNullOrEmpty(t.Name)).Select(t => t.Name),
+                StringComparer.OrdinalIgnoreCase);
+            List<IFace2> targetFaces = targets
+                .Where(t => t.Kind == "face" && t.Entity is IFace2)
+                .Select(t => (IFace2)t.Entity)
+                .ToList();
+
+            // 1. Clear configuration-specific MaterialPropertyValues overrides on swThisConfiguration ONLY
+            foreach (ResolvedTarget t in targets)
+            {
+                if (t.Entity is IBody2 body)
+                {
+                    try { body.RemoveMaterialProperty((int)swInConfigurationOpts_e.swThisConfiguration, null); } catch { }
+                    object[] faces = body.GetFaces() as object[];
+                    if (faces != null)
+                    {
+                        foreach (object fo in faces)
+                        {
+                            if (fo is IFace2 bFace)
+                            {
+                                try { bFace.RemoveMaterialProperty2((int)swInConfigurationOpts_e.swThisConfiguration, null); } catch { }
+                            }
+                        }
+                    }
+                }
+                else if (t.Entity is IFace2 face)
+                {
+                    try { face.RemoveMaterialProperty2((int)swInConfigurationOpts_e.swThisConfiguration, null); } catch { }
+                }
+                else if (t.Entity is IFeature feat)
+                {
+                    try { feat.RemoveMaterialProperty2((int)swInConfigurationOpts_e.swThisConfiguration, null); } catch { }
+                }
+            }
+
+            // 2. Unlink or remove display-state-specific IRenderMaterials overlapping targets in activeDisplayStateName,
+            // preserving both other Display States and any non-targeted entities sharing an IRenderMaterial in this Display State.
+            IModelDocExtension ext = doc.Extension;
+            object[] rms = ext.GetRenderMaterials2((int)swDisplayStateOpts_e.swThisDisplayState, null) as object[];
+            if (rms == null || rms.Length == 0)
+                return 0;
+
+            int cleared = 0;
+            List<ClonedMaterialSnapshot> clonesToRestore = new List<ClonedMaterialSnapshot>();
+
+            foreach (object rmo in rms)
+            {
+                IRenderMaterial rm = rmo as IRenderMaterial;
+                if (rm == null) continue;
+
+                int entCount = rm.GetEntitiesCount();
+                object[] ents = entCount > 0 ? (rm.GetEntities() as object[]) : null;
+
+                List<object> matched = new List<object>();
+                List<object> surviving = new List<object>();
+
+                if (ents != null)
+                {
+                    foreach (object eo in ents)
+                    {
+                        if (eo == null) continue;
+                        bool isHit = false;
+                        if (eo is IPartDoc || eo is IModelDoc2)
+                        {
+                            isHit = matchesPartRoot;
+                        }
+                        else if (eo is IBody2 eb)
+                        {
+                            isHit = matchesPartRoot || targetBodyNames.Contains(eb.Name ?? string.Empty);
+                        }
+                        else if (eo is IFace2 ef)
+                        {
+                            IBody2 ownerBody = ef.GetBody() as IBody2;
+                            if (matchesPartRoot || (ownerBody != null && targetBodyNames.Contains(ownerBody.Name ?? string.Empty)))
+                            {
+                                isHit = true;
+                            }
+                            else if (targetFaces.Count > 0 && app != null)
+                            {
+                                isHit = targetFaces.Any(tf => app.IsSame(ef, tf) == (int)swObjectEquality.swObjectSame);
+                            }
+                        }
+                        else if (eo is IFeature eft)
+                        {
+                            isHit = matchesPartRoot || targetFeatureNames.Contains(eft.Name ?? string.Empty);
+                        }
+
+                        if (isHit) matched.Add(eo);
+                        else surviving.Add(eo);
+                    }
+                }
+
+                if (matched.Count == 0 && entCount > 0)
+                    continue;
+
+                if (surviving.Count > 0 && !string.IsNullOrEmpty(rm.FileName))
+                {
+                    clonesToRestore.Add(new ClonedMaterialSnapshot
+                    {
+                        FileName = rm.FileName,
+                        TextureFilename = rm.TextureFilename,
+                        MappingType = rm.MappingType,
+                        FixedAspectRatio = rm.FixedAspectRatio,
+                        Width = rm.Width,
+                        Height = rm.Height,
+                        RotationDeg = NormalizeAngleDeg(rm.RotationAngle * RAD_TO_DEG),
+                        XPosition = rm.XPosition,
+                        YPosition = rm.YPosition,
+                        DoubleSided = rm.DoubleSided,
+                        Ambient = rm.Ambient,
+                        Diffuse = rm.Diffuse,
+                        Specular = rm.Specular,
+                        Glossy = rm.Glossy,
+                        Reflectivity = rm.Reflectivity,
+                        ColorForm = rm.ColorForm,
+                        PrimaryColor = rm.PrimaryColor,
+                        SurvivingEntities = surviving
+                    });
+                }
+
+                string[] linkedStates = AsStringArray(rm.GetLinkedDisplayStates());
+                string[] otherStates = !string.IsNullOrWhiteSpace(activeDisplayStateName)
+                    ? linkedStates.Where(s => !string.Equals(s, activeDisplayStateName, StringComparison.OrdinalIgnoreCase)).ToArray()
+                    : new string[0];
+
+                bool detached = false;
+                if (otherStates.Length > 0)
+                {
+                    try
+                    {
+                        detached = rm.SetLinkedDisplayStates((int)swDisplayStateOpts_e.swSpecifyDisplayState, otherStates);
+                    }
+                    catch
+                    {
+                        detached = false;
+                    }
+                }
+
+                if (!detached)
+                {
+                    rm.GetMaterialIds(out int id1, out int id2);
+                    try
+                    {
+                        if (ext.DeleteDisplayStateSpecificRenderMaterial(new int[] { id1 }, new int[] { id2 }))
+                            detached = true;
+                    }
+                    catch { }
+                    if (!detached && otherStates.Length == 0)
+                    {
+                        try
+                        {
+                            if (ext.DeleteRenderMaterial(id1, true))
+                                detached = true;
+                        }
+                        catch { }
+                    }
+                }
+
+                if (detached)
+                    cleared++;
+            }
+
+            // Re-attach surviving non-target entities in activeDisplayStateName so untouched bodies keep their materials
+            foreach (ClonedMaterialSnapshot snap in clonesToRestore)
+            {
+                try
+                {
+                    RenderMaterial clone = (RenderMaterial)ext.CreateRenderMaterial(snap.FileName);
+                    if (clone == null) continue;
+                    if (!string.IsNullOrEmpty(snap.TextureFilename) && File.Exists(snap.TextureFilename))
+                        clone.TextureFilename = snap.TextureFilename;
+                    clone.MappingType = snap.MappingType;
+                    clone.FixedAspectRatio = snap.FixedAspectRatio;
+                    clone.Width = snap.Width;
+                    clone.Height = snap.Height;
+                    clone.RotationAngle = snap.RotationDeg;
+                    clone.XPosition = snap.XPosition;
+                    clone.YPosition = snap.YPosition;
+                    clone.DoubleSided = snap.DoubleSided;
+                    clone.Ambient = snap.Ambient;
+                    clone.Diffuse = snap.Diffuse;
+                    clone.Specular = snap.Specular;
+                    clone.Glossy = snap.Glossy;
+                    clone.Reflectivity = snap.Reflectivity;
+                    clone.ColorForm = snap.ColorForm;
+                    clone.PrimaryColor = snap.PrimaryColor;
+                    foreach (object ent in snap.SurvivingEntities)
+                        clone.AddEntity(ent);
+                    AddRenderMaterialToActiveDisplayState(ext, clone, activeDisplayStateName, out _, out _);
+                }
+                catch { }
+            }
+
+            return cleared;
+        }
+
         private static List<ResolvedTarget> ResolveTargets(
             ISldWorks app,
             IModelDoc2 doc,
             string targetMode,
             string selectionScope,
             List<string> explicitTargets,
+            string faceNormalFilter,
             out Dictionary<string, object> clarificationPayload)
         {
             clarificationPayload = null;
@@ -301,7 +858,10 @@ namespace SolidWorksMcpServer.Tools
                     {
                         int idx = 1;
                         foreach (IFace2 fc in selFaces)
-                            list.Add(MakeFaceTarget(fc, idx++));
+                        {
+                            if (MatchesFaceNormalFilter(fc, faceNormalFilter))
+                                list.Add(MakeFaceTarget(fc, idx++));
+                        }
                         return list;
                     }
                 }
@@ -327,6 +887,41 @@ namespace SolidWorksMcpServer.Tools
                 {
                     IBody2 match = allBodies.FirstOrDefault(b => string.Equals(b.Name, name, StringComparison.OrdinalIgnoreCase));
                     if (match != null) list.Add(MakeBodyTarget(match));
+                }
+            }
+            else if (targetMode == "faces")
+            {
+                ISelectionMgr selMgr = doc.SelectionManager as ISelectionMgr;
+                int selCount = selMgr != null ? selMgr.GetSelectedObjectCount2(-1) : 0;
+                if (explicitTargets.Count == 0 && selCount > 0)
+                {
+                    int idx = 1;
+                    for (int i = 1; i <= selCount; i++)
+                    {
+                        if (selMgr.GetSelectedObject6(i, -1) is IFace2 fc && MatchesFaceNormalFilter(fc, faceNormalFilter))
+                            list.Add(MakeFaceTarget(fc, idx++));
+                    }
+                    if (list.Count > 0)
+                        return list;
+                }
+
+                List<IBody2> candidateBodies = explicitTargets.Count > 0
+                    ? explicitTargets
+                        .Select(n => allBodies.FirstOrDefault(b => string.Equals(b.Name, n, StringComparison.OrdinalIgnoreCase)))
+                        .Where(b => b != null)
+                        .ToList()
+                    : allBodies;
+
+                foreach (IBody2 b in candidateBodies)
+                {
+                    object[] faces = b.GetFaces() as object[];
+                    if (faces == null) continue;
+                    int idx = 1;
+                    foreach (object fo in faces)
+                    {
+                        if (fo is IFace2 fc && MatchesFaceNormalFilter(fc, faceNormalFilter))
+                            list.Add(MakeFaceTarget(fc, idx++));
+                    }
                 }
             }
             else if (targetMode == "features")
@@ -377,6 +972,90 @@ namespace SolidWorksMcpServer.Tools
             return list;
         }
 
+        public static bool MatchesFaceNormalVector(double[] normal, string filterSpec)
+        {
+            if (string.IsNullOrWhiteSpace(filterSpec))
+                return true;
+            if (normal == null || normal.Length < 3)
+                return false;
+
+            double nx = normal[0], ny = normal[1], nz = normal[2];
+            double mag = Math.Sqrt(nx * nx + ny * ny + nz * nz);
+            if (mag < 1e-6)
+                return false;
+            nx /= mag; ny /= mag; nz /= mag;
+
+            string f = filterSpec.Trim().ToLowerInvariant().Replace(" ", "");
+            const double cosTol = 0.85;
+            switch (f)
+            {
+                case "+x": return nx >= cosTol;
+                case "-x": return nx <= -cosTol;
+                case "x":
+                case "±x":
+                case "+-x":
+                case "-+x": return Math.Abs(nx) >= cosTol;
+                case "+y": return ny >= cosTol;
+                case "-y": return ny <= -cosTol;
+                case "y":
+                case "±y":
+                case "+-y":
+                case "-+y": return Math.Abs(ny) >= cosTol;
+                case "+z": return nz >= cosTol;
+                case "-z": return nz <= -cosTol;
+                case "z":
+                case "±z":
+                case "+-z":
+                case "-+z": return Math.Abs(nz) >= cosTol;
+                default: return true;
+            }
+        }
+
+        private static bool MatchesFaceNormalFilter(IFace2 fc, string filterSpec)
+        {
+            if (string.IsNullOrWhiteSpace(filterSpec))
+                return true;
+            if (fc == null)
+                return false;
+            try
+            {
+                ISurface surf = fc.GetSurface() as ISurface;
+                if (surf != null && !surf.IsPlane())
+                    return false;
+                return MatchesFaceNormalVector(fc.Normal as double[], filterSpec);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static List<IFace2> CollectYzBoxProjectedFaces(IBody2 body)
+        {
+            List<IFace2> yzFaces = new List<IFace2>();
+            if (body == null) return yzFaces;
+            try
+            {
+                object[] faces = body.GetFaces() as object[];
+                if (faces == null) return yzFaces;
+                foreach (object fo in faces)
+                {
+                    if (!(fo is IFace2 fc)) continue;
+                    ISurface surf = fc.GetSurface() as ISurface;
+                    if (surf != null && surf.IsPlane())
+                    {
+                        double[] n = fc.Normal as double[];
+                        if (n == null || n.Length < 3) continue;
+                        double ax = Math.Abs(n[0]), ay = Math.Abs(n[1]), az = Math.Abs(n[2]);
+                        if ((ax + ay + az) > 1e-6 && ax > ay && ax > az)
+                            yzFaces.Add(fc);
+                    }
+                }
+            }
+            catch { }
+            return yzFaces;
+        }
+
         private static ResolvedTarget MakeBodyTarget(IBody2 b)
         {
             return new ResolvedTarget
@@ -391,13 +1070,21 @@ namespace SolidWorksMcpServer.Tools
         private static ResolvedTarget MakeFaceTarget(IFace2 fc, int idx)
         {
             IBody2 b = fc.GetBody() as IBody2;
+            double[] normal = null;
+            try
+            {
+                ISurface surf = fc.GetSurface() as ISurface;
+                if (surf == null || surf.IsPlane())
+                    normal = fc.Normal as double[];
+            }
+            catch { }
             return new ResolvedTarget
             {
                 Entity = fc,
                 Kind = "face",
                 Name = string.Format("{0}:Face#{1}", b != null ? b.Name : "Body", idx),
                 BoxM = fc.GetBox() as double[],
-                Normal = fc.Normal as double[]
+                Normal = normal
             };
         }
 
@@ -488,6 +1175,410 @@ namespace SolidWorksMcpServer.Tools
             }
         }
 
+        public static int ResolveEffectiveSeed(int? explicitSeed, string configurationName, string displayStateName)
+        {
+            if (explicitSeed.HasValue)
+                return explicitSeed.Value;
+
+            bool hasConfigContext =
+                (!string.IsNullOrWhiteSpace(configurationName) && !string.Equals(configurationName.Trim(), "Default", StringComparison.OrdinalIgnoreCase)) ||
+                (!string.IsNullOrWhiteSpace(displayStateName) && !string.Equals(displayStateName.Trim(), "Display State-1", StringComparison.OrdinalIgnoreCase));
+
+            if (!hasConfigContext && string.IsNullOrWhiteSpace(configurationName) && string.IsNullOrWhiteSpace(displayStateName))
+                return 20261215;
+
+            string key = ((configurationName ?? string.Empty).Trim().ToLowerInvariant()) + "|" +
+                         ((displayStateName ?? string.Empty).Trim().ToLowerInvariant());
+            uint hash = 2166136261u;
+            for (int i = 0; i < key.Length; i++)
+            {
+                hash ^= key[i];
+                hash *= 16777619u;
+            }
+            int positive = (int)(hash & 0x7FFFFFFFu);
+            return positive == 0 ? 20261215 : positive;
+        }
+
+        public static int[] BuildPermutationAssignment(int targetCount, int poolCount, bool vary, int seed)
+        {
+            if (targetCount <= 0) return new int[0];
+            int[] assigned = new int[targetCount];
+            if (poolCount <= 1)
+                return assigned;
+
+            if (!vary)
+            {
+                for (int i = 0; i < targetCount; i++)
+                    assigned[i] = i % poolCount;
+                return assigned;
+            }
+
+            Random rng = new Random(seed);
+            int[] deck = new int[poolCount];
+            int filled = 0;
+            int prevLast = -1;
+
+            while (filled < targetCount)
+            {
+                for (int k = 0; k < poolCount; k++)
+                    deck[k] = k;
+                for (int k = poolCount - 1; k > 0; k--)
+                {
+                    int j = rng.Next(k + 1);
+                    int tmp = deck[k];
+                    deck[k] = deck[j];
+                    deck[j] = tmp;
+                }
+                if (prevLast >= 0 && poolCount >= 2 && deck[0] == prevLast)
+                {
+                    int swapIdx = 1 + rng.Next(poolCount - 1);
+                    int tmp = deck[0];
+                    deck[0] = deck[swapIdx];
+                    deck[swapIdx] = tmp;
+                }
+                int take = Math.Min(poolCount, targetCount - filled);
+                for (int k = 0; k < take; k++)
+                    assigned[filled + k] = deck[k];
+                prevLast = deck[take - 1];
+                filled += take;
+            }
+            return assigned;
+        }
+
+        private static double NormalizeAngleDeg(double deg)
+        {
+            double norm = ((deg % 360.0) + 360.0) % 360.0;
+            return Math.Abs(norm - 360.0) < 1e-6 ? 0.0 : norm;
+        }
+
+        private static bool IsQuarterTurnRotation(double rotDeg)
+        {
+            double rad = rotDeg * (Math.PI / 180.0);
+            return Math.Abs(Math.Sin(rad)) > Math.Abs(Math.Cos(rad));
+        }
+
+        public static bool TryFindInteriorWrapSeam(
+            double minCoordIn,
+            double maxCoordIn,
+            double offsetIn,
+            double periodIn,
+            out double seamCoordIn,
+            double epsIn = SEAM_EPS_IN)
+        {
+            seamCoordIn = 0.0;
+            double a = minCoordIn + epsIn;
+            double b = maxCoordIn - epsIn;
+            if (b <= a || periodIn <= 1e-6)
+                return false;
+
+            long kMin = (long)Math.Floor((a - offsetIn) / periodIn);
+            long kMax = (long)Math.Floor((b - offsetIn) / periodIn);
+            if (kMax > kMin)
+            {
+                seamCoordIn = offsetIn + (kMin + 1) * periodIn;
+                return true;
+            }
+            return false;
+        }
+
+        private static double ComputeAxisAnchoredOffsetIn(
+            double minCoordIn,
+            double maxCoordIn,
+            double periodIn,
+            bool alignToBodyBbox,
+            bool varyOffsets,
+            double? explicitOffsetIn,
+            double? secondaryMinIn,
+            double? secondaryMaxIn,
+            Random rng)
+        {
+            if (explicitOffsetIn.HasValue)
+            {
+                return alignToBodyBbox ? (minCoordIn + explicitOffsetIn.Value) : explicitOffsetIn.Value;
+            }
+
+            double spanIn = Math.Max(0.0, maxCoordIn - minCoordIn);
+            if (!alignToBodyBbox)
+            {
+                if (!varyOffsets) return 0.0;
+                return rng != null ? (rng.NextDouble() * periodIn * 0.85) : 0.0;
+            }
+
+            double slackIn = periodIn - spanIn;
+            if (slackIn >= 0.0)
+            {
+                if (!varyOffsets || slackIn <= 1e-4 || rng == null)
+                {
+                    double baseOffset = minCoordIn;
+                    if (secondaryMinIn.HasValue && secondaryMaxIn.HasValue && slackIn > 1e-4 &&
+                        TryFindInteriorWrapSeam(secondaryMinIn.Value, secondaryMaxIn.Value, baseOffset, periodIn, out _))
+                    {
+                        for (int s = 1; s <= 16; s++)
+                        {
+                            double cand = minCoordIn - (slackIn * s / 16.0);
+                            if (!TryFindInteriorWrapSeam(secondaryMinIn.Value, secondaryMaxIn.Value, cand, periodIn, out _))
+                                return cand;
+                        }
+                    }
+                    return baseOffset;
+                }
+
+                // Try up to 16 random draws within [0, slackIn] to also avoid wrap seams on any secondary cross-face
+                double fallback = minCoordIn - rng.NextDouble() * slackIn;
+                if (!secondaryMinIn.HasValue || !secondaryMaxIn.HasValue ||
+                    !TryFindInteriorWrapSeam(secondaryMinIn.Value, secondaryMaxIn.Value, fallback, periodIn, out _))
+                {
+                    return fallback;
+                }
+
+                for (int attempt = 0; attempt < 15; attempt++)
+                {
+                    double cand = minCoordIn - rng.NextDouble() * slackIn;
+                    if (!TryFindInteriorWrapSeam(secondaryMinIn.Value, secondaryMaxIn.Value, cand, periodIn, out _))
+                        return cand;
+                }
+                return fallback;
+            }
+
+            // Texture is genuinely shorter than the body along this axis: stagger tiled planks from minCoordIn
+            double tileShift = (varyOffsets && rng != null) ? (rng.NextDouble() * periodIn) : 0.0;
+            return minCoordIn - tileShift;
+        }
+
+        public static BoxMappingPlan ComputeBoxMappingLayout(
+            double[] boxM,
+            double[] faceNormal,
+            double texWidthIn,
+            double texHeightIn,
+            string grainDirection,
+            string sourceGrainAxis,
+            double explicitRotationDeg,
+            bool alignToBodyBbox,
+            bool varyOffsets,
+            double? explicitXOffsetIn,
+            double? explicitYOffsetIn,
+            int targetIndex,
+            Random rng)
+        {
+            string grainDir = (grainDirection ?? "auto_long").Trim().ToLowerInvariant();
+            string srcAxis = (sourceGrainAxis ?? "vertical").Trim().ToLowerInvariant();
+
+            double minX = 0.0, minY = 0.0, minZ = 0.0, maxX = 12.0, maxY = 12.0, maxZ = 1.0;
+            bool hasBox = boxM != null && boxM.Length >= 6;
+            if (hasBox)
+            {
+                minX = boxM[0] * M_TO_IN;
+                minY = boxM[1] * M_TO_IN;
+                minZ = boxM[2] * M_TO_IN;
+                maxX = boxM[3] * M_TO_IN;
+                maxY = boxM[4] * M_TO_IN;
+                maxZ = boxM[5] * M_TO_IN;
+            }
+
+            double dx = Math.Max(0.0, maxX - minX);
+            double dy = Math.Max(0.0, maxY - minY);
+            double dz = Math.Max(0.0, maxZ - minZ);
+
+            string primaryPlane;
+            string chosenAxis3D;
+            bool isFaceTarget = faceNormal != null && faceNormal.Length >= 3 &&
+                                (Math.Abs(faceNormal[0]) + Math.Abs(faceNormal[1]) + Math.Abs(faceNormal[2])) > 1e-6;
+
+            if (isFaceTarget)
+            {
+                double ax = Math.Abs(faceNormal[0]), ay = Math.Abs(faceNormal[1]), az = Math.Abs(faceNormal[2]);
+                if (az >= ax && az >= ay) primaryPlane = "XY";
+                else if (ay >= ax && ay > az) primaryPlane = "XZ";
+                else primaryPlane = "YZ";
+
+                if (grainDir == "angle") chosenAxis3D = "angle";
+                else if (grainDir == "vertical") chosenAxis3D = (primaryPlane == "XZ") ? "Z" : "Y";
+                else if (grainDir == "horizontal") chosenAxis3D = (primaryPlane == "YZ") ? "Z" : "X";
+                else if (grainDir == "parquet")
+                {
+                    bool alt = (targetIndex % 2) == 1;
+                    if (primaryPlane == "XY") chosenAxis3D = alt ? "X" : "Y";
+                    else if (primaryPlane == "XZ") chosenAxis3D = alt ? "Z" : "X";
+                    else chosenAxis3D = alt ? "Z" : "Y";
+                }
+                else
+                {
+                    // auto_long on a face: compare the face's two in-plane spans
+                    if (primaryPlane == "XY")
+                        chosenAxis3D = (Math.Abs(dx - dy) < 0.05) ? (srcAxis == "horizontal" ? "X" : "Y") : (dx > dy ? "X" : "Y");
+                    else if (primaryPlane == "XZ")
+                        chosenAxis3D = (Math.Abs(dx - dz) < 0.05) ? (srcAxis == "horizontal" ? "X" : "Z") : (dx >= dz ? "X" : "Z");
+                    else
+                        chosenAxis3D = (Math.Abs(dy - dz) < 0.05) ? (srcAxis == "horizontal" ? "Y" : "Z") : (dy >= dz ? "Y" : "Z");
+                }
+            }
+            else
+            {
+                if (grainDir == "angle")
+                {
+                    chosenAxis3D = "angle";
+                    if (dz <= dx && dz <= dy) primaryPlane = "XY";
+                    else if (dy <= dx && dy <= dz) primaryPlane = "XZ";
+                    else primaryPlane = "YZ";
+                }
+                else
+                {
+                    if (grainDir == "vertical")
+                    {
+                        chosenAxis3D = "Y";
+                    }
+                    else if (grainDir == "horizontal")
+                    {
+                        chosenAxis3D = (dz > dx + 0.25) ? "Z" : "X";
+                    }
+                    else if (grainDir == "parquet")
+                    {
+                        string horizAxis = (dz > dx + 0.25) ? "Z" : "X";
+                        chosenAxis3D = ((targetIndex % 2) == 0) ? "Y" : horizAxis;
+                    }
+                    else
+                    {
+                        // auto_long: deterministic longest 3D axis (keeps near-square XY tiles consistent instead of randomly rotating 90 deg)
+                        if (Math.Abs(dx - dy) < 0.05 && dx >= dz)
+                            chosenAxis3D = (srcAxis == "horizontal") ? "X" : "Y";
+                        else if (dy >= dx && dy >= dz)
+                            chosenAxis3D = "Y";
+                        else if (dx >= dy && dx >= dz)
+                            chosenAxis3D = "X";
+                        else
+                            chosenAxis3D = "Z";
+                    }
+
+                    if (chosenAxis3D == "Y")
+                        primaryPlane = "XY";
+                    else if (chosenAxis3D == "X")
+                        primaryPlane = (dz > dy) ? "XZ" : "XY";
+                    else
+                        primaryPlane = (dy >= dx) ? "YZ" : "XZ";
+                }
+            }
+
+            double bodyRotDeg;
+            if (grainDir == "angle")
+            {
+                bodyRotDeg = NormalizeAngleDeg(explicitRotationDeg);
+            }
+            else if (srcAxis == "none")
+            {
+                bodyRotDeg = (varyOffsets && rng != null) ? (rng.Next(4) * 90.0) : 0.0;
+            }
+            else
+            {
+                // SOLIDWORKS MappingType=4 (Box Mapping) UV axes at RotationAngle=0:
+                //   XY (±Z): U = X, V = Y
+                //   XZ (±Y): U = X, V = Z
+                //   YZ (±X): U = Y, V = Z
+                bool wantGrainAlongU;
+                if (primaryPlane == "XY") wantGrainAlongU = (chosenAxis3D == "X");
+                else if (primaryPlane == "XZ") wantGrainAlongU = (chosenAxis3D == "X");
+                else wantGrainAlongU = (chosenAxis3D == "Y");
+
+                if (srcAxis == "horizontal")
+                    bodyRotDeg = wantGrainAlongU ? 0.0 : 90.0;
+                else
+                    bodyRotDeg = wantGrainAlongU ? 90.0 : 0.0;
+            }
+
+            bool needsYzCompanion = !isFaceTarget &&
+                                    grainDir != "angle" &&
+                                    srcAxis != "none" &&
+                                    chosenAxis3D == "Y" &&
+                                    dy > 1e-4 && dz > 1e-4;
+            double yzRotDeg = needsYzCompanion ? NormalizeAngleDeg(bodyRotDeg + 90.0) : bodyRotDeg;
+
+            double minU, maxU, minV, maxV;
+            double? secMinV = null, secMaxV = null;
+            if (primaryPlane == "XY")
+            {
+                minU = minX; maxU = maxX;
+                minV = minY; maxV = maxY;
+                if (chosenAxis3D == "X" && dz > 1e-4) { secMinV = minZ; secMaxV = maxZ; }
+            }
+            else if (primaryPlane == "XZ")
+            {
+                minU = minX; maxU = maxX;
+                minV = minZ; maxV = maxZ;
+                if (chosenAxis3D == "X" && dy > 1e-4) { secMinV = minY; secMaxV = maxY; }
+            }
+            else
+            {
+                minU = minY; maxU = maxY;
+                minV = minZ; maxV = maxZ;
+            }
+
+            bool swapUv = IsQuarterTurnRotation(bodyRotDeg);
+            double periodU = swapUv ? texHeightIn : texWidthIn;
+            double periodV = swapUv ? texWidthIn : texHeightIn;
+
+            double xOffIn = hasBox
+                ? ComputeAxisAnchoredOffsetIn(minU, maxU, periodU, alignToBodyBbox, varyOffsets, explicitXOffsetIn, null, null, rng)
+                : (explicitXOffsetIn ?? 0.0);
+            double yOffIn = hasBox
+                ? ComputeAxisAnchoredOffsetIn(minV, maxV, periodV, alignToBodyBbox, varyOffsets, explicitYOffsetIn, secMinV, secMaxV, rng)
+                : (explicitYOffsetIn ?? 0.0);
+
+            double yzXOffIn = 0.0, yzYOffIn = 0.0;
+            if (needsYzCompanion && hasBox)
+            {
+                bool swapYz = IsQuarterTurnRotation(yzRotDeg);
+                double yzPeriodU = swapYz ? texHeightIn : texWidthIn;
+                double yzPeriodV = swapYz ? texWidthIn : texHeightIn;
+                yzXOffIn = ComputeAxisAnchoredOffsetIn(minY, maxY, yzPeriodU, alignToBodyBbox, varyOffsets, explicitXOffsetIn, null, null, rng);
+                yzYOffIn = ComputeAxisAnchoredOffsetIn(minZ, maxZ, yzPeriodV, alignToBodyBbox, varyOffsets, explicitYOffsetIn, null, null, rng);
+            }
+
+            double spanU = Math.Max(0.0, maxU - minU);
+            double spanV = Math.Max(0.0, maxV - minV);
+            bool hasSeamU = false, hasSeamV = false;
+            double seamU = 0.0, seamV = 0.0;
+            if (hasBox)
+            {
+                hasSeamU = TryFindInteriorWrapSeam(minU, maxU, xOffIn, periodU, out seamU);
+                hasSeamV = TryFindInteriorWrapSeam(minV, maxV, yOffIn, periodV, out seamV);
+            }
+
+            return new BoxMappingPlan
+            {
+                PrimaryPlane = primaryPlane,
+                ChosenGrainAxis3D = chosenAxis3D,
+                BodyRotationDeg = bodyRotDeg,
+                NeedsYzSideFaceCompanion = needsYzCompanion,
+                YzCompanionRotationDeg = yzRotDeg,
+                XOffsetIn = xOffIn,
+                YOffsetIn = yOffIn,
+                YzXOffsetIn = yzXOffIn,
+                YzYOffsetIn = yzYOffIn,
+                TexPeriodUIn = periodU,
+                TexPeriodVIn = periodV,
+                BodySpanUIn = spanU,
+                BodySpanVIn = spanV,
+                HasSeamU = hasSeamU,
+                HasSeamV = hasSeamV,
+                SeamCoordUIn = hasSeamU ? (double?)Math.Round(seamU, 2) : null,
+                SeamCoordVIn = hasSeamV ? (double?)Math.Round(seamV, 2) : null,
+                ShortfallUIn = Math.Max(0.0, spanU - periodU),
+                ShortfallVIn = Math.Max(0.0, spanV - periodV)
+            };
+        }
+
+        private static string ComputeFileSha8(string filePath)
+        {
+            using (FileStream fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (SHA256 sha = SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(fs);
+                return string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0:x2}{1:x2}{2:x2}{3:x2}",
+                    hash[0], hash[1], hash[2], hash[3]);
+            }
+        }
+
         private static void ApplyImageTextures(
             ISldWorks app,
             IModelDoc2 doc,
@@ -499,6 +1590,8 @@ namespace SolidWorksMcpServer.Tools
             int boardRows,
             string sheen,
             string p2mPreset,
+            string activeConfigName,
+            string activeDisplayStateName,
             List<Dictionary<string, object>> appliedLog,
             List<Dictionary<string, object>> seamWarnings)
         {
@@ -506,20 +1599,38 @@ namespace SolidWorksMcpServer.Tools
             string docDir = !string.IsNullOrEmpty(docPath) ? Path.GetDirectoryName(docPath) : Path.GetTempPath();
             string texDir = Path.Combine(docDir, "textures");
 
-            // 1. Copy external images into <doc_dir>\textures\ if requested
+            // 1. Copy external images into <doc_dir>\textures\ with content-hash suffix so regenerated
+            // images with identical source filenames never serve stale files or stale SOLIDWORKS GPU texture caches.
             List<string> permanentPaths = new List<string>();
             foreach (string raw in rawTexPaths)
             {
                 if (string.IsNullOrWhiteSpace(raw) || !File.Exists(raw))
                     throw new FileNotFoundException("Texture image not found: " + raw);
 
-                if (copyToProject && !raw.StartsWith(texDir, StringComparison.OrdinalIgnoreCase))
+                string sha8 = ComputeFileSha8(raw);
+                if (copyToProject)
                 {
-                    Directory.CreateDirectory(texDir);
-                    string dst = Path.Combine(texDir, Path.GetFileName(raw));
-                    if (!File.Exists(dst))
-                        File.Copy(raw, dst, false);
-                    permanentPaths.Add(dst);
+                    string stem = Path.GetFileNameWithoutExtension(raw);
+                    string extName = Path.GetExtension(raw);
+                    bool alreadyInTexDirWithHash =
+                        raw.StartsWith(texDir, StringComparison.OrdinalIgnoreCase) &&
+                        stem.EndsWith("_" + sha8, StringComparison.OrdinalIgnoreCase);
+
+                    if (alreadyInTexDirWithHash)
+                    {
+                        permanentPaths.Add(raw);
+                    }
+                    else
+                    {
+                        Directory.CreateDirectory(texDir);
+                        string hashedStem = stem.EndsWith("_" + sha8, StringComparison.OrdinalIgnoreCase)
+                            ? stem
+                            : (stem + "_" + sha8);
+                        string dst = Path.Combine(texDir, hashedStem + extName);
+                        if (!File.Exists(dst))
+                            File.Copy(raw, dst, false);
+                        permanentPaths.Add(dst);
+                    }
                 }
                 else
                 {
@@ -529,16 +1640,19 @@ namespace SolidWorksMcpServer.Tools
 
             // 2. Slice multi-board sheets into seam-free individual board images if requested
             List<string> finalPool = new List<string>();
-            if ((boardCols > 1 || boardRows > 1) && permanentPaths.Count == 1)
+            if (boardCols > 1 || boardRows > 1)
             {
-                finalPool = SliceBoardSheet(permanentPaths[0], Math.Max(1, boardCols), Math.Max(1, boardRows));
+                int effCols = Math.Max(1, boardCols);
+                int effRows = Math.Max(1, boardRows);
+                foreach (string sheet in permanentPaths)
+                    finalPool.AddRange(SliceBoardSheet(sheet, effCols, effRows));
             }
             else
             {
                 finalPool = permanentPaths;
             }
 
-            // 3. Determine real-world texture dimensions (meters) from provided width/height + pixel aspect ratio
+            // 3. Determine real-world texture dimensions (inches) from provided width/height + pixel aspect ratio
             double? widthIn = JsonHelper.GetNullableDouble(args, "width_in");
             double? heightIn = JsonHelper.GetNullableDouble(args, "height_in");
             double? widthMm = JsonHelper.GetNullableDouble(args, "width_mm");
@@ -547,39 +1661,25 @@ namespace SolidWorksMcpServer.Tools
             if (!widthIn.HasValue && widthMm.HasValue) widthIn = widthMm.Value / 25.4;
             if (!heightIn.HasValue && heightMm.HasValue) heightIn = heightMm.Value / 25.4;
 
-            double aspect = ReadImageAspect(finalPool[0]);
             bool fixedAspect = !(widthIn.HasValue && heightIn.HasValue);
-
-            double resolvedWIn, resolvedHIn;
-            if (widthIn.HasValue && heightIn.HasValue)
-            {
-                resolvedWIn = widthIn.Value;
-                resolvedHIn = heightIn.Value;
-            }
-            else if (heightIn.HasValue)
-            {
-                resolvedHIn = heightIn.Value;
-                resolvedWIn = resolvedHIn * aspect;
-            }
-            else if (widthIn.HasValue)
-            {
-                resolvedWIn = widthIn.Value;
-                resolvedHIn = resolvedWIn / aspect;
-            }
-            else
-            {
-                // Sensible woodworking fallback if neither provided
-                resolvedHIn = 36.0;
-                resolvedWIn = resolvedHIn * aspect;
-            }
 
             string grainDir = (JsonHelper.GetString(args, "grain_direction", "auto_long") ?? "auto_long").Trim().ToLowerInvariant();
             string srcGrainAxis = (JsonHelper.GetString(args, "source_grain_axis", "vertical") ?? "vertical").Trim().ToLowerInvariant();
             double explicitRot = JsonHelper.GetDouble(args, "rotation_deg", 0.0);
+            bool alignToBodyBbox = JsonHelper.GetBool(args, "align_to_body_bbox", true);
             bool varyOffsets = JsonHelper.GetBool(args, "vary_offsets", true);
             bool allowTiling = JsonHelper.GetBool(args, "allow_tiling", false);
-            int seed = JsonHelper.GetInt(args, "seed", 20261215);
-            Random rng = new Random(seed);
+            double? explicitXOffIn = JsonHelper.GetNullableDouble(args, "x_offset_in");
+            double? explicitYOffIn = JsonHelper.GetNullableDouble(args, "y_offset_in");
+
+            int? explicitSeed = (args != null && args.ContainsKey("seed") && args["seed"] != null)
+                ? (int?)JsonHelper.GetInt(args, "seed", 20261215)
+                : null;
+            int effectiveSeed = ResolveEffectiveSeed(explicitSeed, activeConfigName, activeDisplayStateName);
+            Random rng = new Random(effectiveSeed);
+
+            // Shuffle slice/texture assignments WITHOUT replacement so N slices across N tiles assign 1-to-1 uniquely
+            int[] poolAssignment = BuildPermutationAssignment(targets.Count, finalPool.Count, varyOffsets, effectiveSeed);
 
             string p2mPath = ResolveP2mPath(app, p2mPreset, "satin_walnut");
             IModelDocExtension ext = doc.Extension;
@@ -587,38 +1687,72 @@ namespace SolidWorksMcpServer.Tools
             for (int i = 0; i < targets.Count; i++)
             {
                 ResolvedTarget t = targets[i];
-                string chosenTex = finalPool.Count == 1
-                    ? finalPool[0]
-                    : finalPool[(varyOffsets ? rng.Next(finalPool.Count) : i % finalPool.Count)];
+                string chosenTex = finalPool[poolAssignment[i]];
+                double aspect = ReadImageAspect(chosenTex);
 
-                // Compute target in-plane spans (in inches) for auto long-ways grain & seam checking
-                ComputeInPlaneSpansIn(t, out double horizIn, out double vertIn);
-                double rotDeg = ResolveRotationDeg(grainDir, srcGrainAxis, explicitRot, horizIn, vertIn, varyOffsets, rng);
-
-                // Seam check: compare longest target span along grain vs mapped texture span along grain
-                if (!allowTiling && t.BoxM != null)
+                double resolvedWIn, resolvedHIn;
+                if (widthIn.HasValue && heightIn.HasValue)
                 {
-                    double longestSpanIn = Math.Max(horizIn, vertIn);
-                    double texGrainSpanIn = (srcGrainAxis == "horizontal") ? resolvedWIn : Math.Max(resolvedWIn, resolvedHIn);
-                    if (longestSpanIn > texGrainSpanIn + 0.5)
-                    {
-                        seamWarnings.Add(new Dictionary<string, object>
-                        {
-                            { "target", t.Name },
-                            { "target_span_in", Math.Round(longestSpanIn, 2) },
-                            { "texture_span_in", Math.Round(texGrainSpanIn, 2) },
-                            { "shortfall_in", Math.Round(longestSpanIn - texGrainSpanIn, 2) },
-                            { "message", string.Format("Texture span ({0:0.#}\") is shorter than '{1}' ({2:0.#}\"), which would create a mid-part seam. Regenerate a longer texture or set allow_tiling=true.", texGrainSpanIn, t.Name, longestSpanIn) }
-                        });
-                    }
+                    resolvedWIn = widthIn.Value;
+                    resolvedHIn = heightIn.Value;
+                }
+                else if (heightIn.HasValue)
+                {
+                    resolvedHIn = heightIn.Value;
+                    resolvedWIn = resolvedHIn * aspect;
+                }
+                else if (widthIn.HasValue)
+                {
+                    resolvedWIn = widthIn.Value;
+                    resolvedHIn = resolvedWIn / aspect;
+                }
+                else
+                {
+                    resolvedHIn = 36.0;
+                    resolvedWIn = resolvedHIn * aspect;
                 }
 
-                double xOffM = 0.0, yOffM = 0.0;
-                if (varyOffsets)
+                BoxMappingPlan plan = ComputeBoxMappingLayout(
+                    t.BoxM,
+                    t.Normal,
+                    resolvedWIn,
+                    resolvedHIn,
+                    grainDir,
+                    srcGrainAxis,
+                    explicitRot,
+                    alignToBodyBbox,
+                    varyOffsets,
+                    explicitXOffIn,
+                    explicitYOffIn,
+                    i,
+                    rng);
+
+                if (!allowTiling && t.BoxM != null && (plan.HasSeamU || plan.HasSeamV))
                 {
-                    // Deterministic non-repetitive crop offset within the texture tile
-                    xOffM = (rng.NextDouble() * resolvedWIn * 0.85) * IN_TO_M;
-                    yOffM = (rng.NextDouble() * resolvedHIn * 0.85) * IN_TO_M;
+                    string seamAxisLabel = (plan.HasSeamU && plan.HasSeamV) ? "U & V" : (plan.HasSeamU ? "U" : "V");
+                    double targetSpanIn = plan.HasSeamU ? plan.BodySpanUIn : plan.BodySpanVIn;
+                    double texSpanIn = plan.HasSeamU ? plan.TexPeriodUIn : plan.TexPeriodVIn;
+                    double shortfallIn = Math.Max(plan.ShortfallUIn, plan.ShortfallVIn);
+                    string msg = shortfallIn > 0.01
+                        ? string.Format(
+                            "Texture span ({0:0.##}\") is shorter than '{1}' ({2:0.##}\") on {3} ({4}), causing a mid-part wrap seam. Regenerate a larger texture or set allow_tiling=true.",
+                            texSpanIn, t.Name, targetSpanIn, plan.PrimaryPlane, seamAxisLabel)
+                        : string.Format(
+                            "UV offset places a texture wrap boundary inside '{0}' on {1} ({2} at {3:0.##}\"). Use align_to_body_bbox=true or adjust x_offset_in/y_offset_in.",
+                            t.Name, plan.PrimaryPlane, seamAxisLabel, plan.SeamCoordUIn ?? plan.SeamCoordVIn ?? 0.0);
+
+                    seamWarnings.Add(new Dictionary<string, object>
+                    {
+                        { "target", t.Name },
+                        { "plane", plan.PrimaryPlane },
+                        { "seam_axis", seamAxisLabel },
+                        { "target_span_in", Math.Round(targetSpanIn, 2) },
+                        { "texture_span_in", Math.Round(texSpanIn, 2) },
+                        { "shortfall_in", Math.Round(shortfallIn, 2) },
+                        { "seam_coord_u_in", plan.SeamCoordUIn },
+                        { "seam_coord_v_in", plan.SeamCoordVIn },
+                        { "message", msg }
+                    });
                 }
 
                 RenderMaterial rm = (RenderMaterial)ext.CreateRenderMaterial(p2mPath);
@@ -627,32 +1761,62 @@ namespace SolidWorksMcpServer.Tools
                 rm.FixedAspectRatio = fixedAspect;
                 rm.Width = resolvedWIn * IN_TO_M;
                 rm.Height = resolvedHIn * IN_TO_M;
-                rm.RotationAngle = rotDeg;
-                if (varyOffsets)
-                {
-                    rm.XPosition = xOffM;
-                    rm.YPosition = yOffM;
-                }
+                rm.RotationAngle = plan.BodyRotationDeg;
+                rm.XPosition = plan.XOffsetIn * IN_TO_M;
+                rm.YPosition = plan.YOffsetIn * IN_TO_M;
                 rm.DoubleSided = true;
                 ApplySheen(rm, sheen);
                 rm.ColorForm = 4;
                 rm.PrimaryColor = 0xFFFFFF;
                 rm.AddEntity(t.Entity);
 
-                int id1 = 0, id2 = 0;
-                ext.AddDisplayStateSpecificRenderMaterial(rm, (int)swDisplayStateOpts_e.swThisDisplayState, null, out id1, out id2);
+                AddRenderMaterialToActiveDisplayState(ext, rm, activeDisplayStateName, out _, out _);
 
-                appliedLog.Add(new Dictionary<string, object>
+                int yzSideFaceCount = 0;
+                if (plan.NeedsYzSideFaceCompanion && t.Kind == "body" && t.Entity is IBody2 solidBody)
+                {
+                    List<IFace2> yzFaces = CollectYzBoxProjectedFaces(solidBody);
+                    if (yzFaces.Count > 0)
+                    {
+                        RenderMaterial rmYz = (RenderMaterial)ext.CreateRenderMaterial(p2mPath);
+                        rmYz.TextureFilename = chosenTex;
+                        rmYz.MappingType = 4;
+                        rmYz.FixedAspectRatio = fixedAspect;
+                        rmYz.Width = resolvedWIn * IN_TO_M;
+                        rmYz.Height = resolvedHIn * IN_TO_M;
+                        rmYz.RotationAngle = plan.YzCompanionRotationDeg;
+                        rmYz.XPosition = plan.YzXOffsetIn * IN_TO_M;
+                        rmYz.YPosition = plan.YzYOffsetIn * IN_TO_M;
+                        rmYz.DoubleSided = true;
+                        ApplySheen(rmYz, sheen);
+                        rmYz.ColorForm = 4;
+                        rmYz.PrimaryColor = 0xFFFFFF;
+                        foreach (IFace2 yzFc in yzFaces)
+                            rmYz.AddEntity(yzFc);
+                        AddRenderMaterialToActiveDisplayState(ext, rmYz, activeDisplayStateName, out _, out _);
+                        yzSideFaceCount = yzFaces.Count;
+                    }
+                }
+
+                Dictionary<string, object> itemEntry = new Dictionary<string, object>
                 {
                     { "target", t.Name },
                     { "kind", t.Kind },
                     { "texture", Path.GetFileName(chosenTex) },
+                    { "plane", plan.PrimaryPlane },
+                    { "grain_axis_3d", plan.ChosenGrainAxis3D },
                     { "width_in", Math.Round(resolvedWIn, 2) },
                     { "height_in", Math.Round(resolvedHIn, 2) },
-                    { "rotation_deg", Math.Round(rotDeg, 1) },
-                    { "x_offset_in", Math.Round(xOffM * M_TO_IN, 2) },
-                    { "y_offset_in", Math.Round(yOffM * M_TO_IN, 2) }
-                });
+                    { "rotation_deg", Math.Round(plan.BodyRotationDeg, 1) },
+                    { "x_offset_in", Math.Round(plan.XOffsetIn, 2) },
+                    { "y_offset_in", Math.Round(plan.YOffsetIn, 2) }
+                };
+                if (yzSideFaceCount > 0)
+                {
+                    itemEntry["yz_side_faces_rotated"] = yzSideFaceCount;
+                    itemEntry["yz_rotation_deg"] = Math.Round(plan.YzCompanionRotationDeg, 1);
+                }
+                appliedLog.Add(itemEntry);
             }
         }
 
@@ -660,7 +1824,7 @@ namespace SolidWorksMcpServer.Tools
         {
             string dir = Path.GetDirectoryName(sheetPath);
             string stem = Path.GetFileNameWithoutExtension(sheetPath);
-            string sliceDir = Path.Combine(dir, stem + "_slices");
+            string sliceDir = Path.Combine(dir, string.Format(CultureInfo.InvariantCulture, "{0}_{1}x{2}_slices", stem, cols, rows));
             Directory.CreateDirectory(sliceDir);
 
             List<string> results = new List<string>();
@@ -674,19 +1838,25 @@ namespace SolidWorksMcpServer.Tools
                     for (int c = 0; c < cols; c++)
                     {
                         idx++;
-                        string outPath = Path.Combine(sliceDir, string.Format("{0}_slice_{1:00}.jpg", stem, idx));
+                        string outPath = Path.Combine(sliceDir, string.Format(CultureInfo.InvariantCulture, "{0}_{1}x{2}_slice_{3:00}.jpg", stem, cols, rows, idx));
                         if (!File.Exists(outPath))
                         {
-                            int trimX = cols > 1 ? (int)Math.Round(colW * 0.08) : 0;
-                            int trimY = rows > 1 ? (int)Math.Round(rowH * 0.08) : 0;
+                            int trimX = cols > 1 ? (int)Math.Round(colW * 0.06) : 0;
+                            int trimY = rows > 1 ? (int)Math.Round(rowH * 0.06) : 0;
                             int x0 = (int)Math.Round(c * colW) + trimX;
                             int y0 = (int)Math.Round(r * rowH) + trimY;
                             int w = Math.Max(16, (int)Math.Round(colW) - 2 * trimX);
                             int h = Math.Max(16, (int)Math.Round(rowH) - 2 * trimY);
                             if (x0 + w > src.Width) w = src.Width - x0;
                             if (y0 + h > src.Height) h = src.Height - y0;
-                            using (Bitmap crop = src.Clone(new Rectangle(x0, y0, w, h), src.PixelFormat))
+                            using (Bitmap crop = new Bitmap(w, h, PixelFormat.Format24bppRgb))
                             {
+                                using (Graphics g = Graphics.FromImage(crop))
+                                {
+                                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                                    g.DrawImage(src, new Rectangle(0, 0, w, h), new Rectangle(x0, y0, w, h), GraphicsUnit.Pixel);
+                                }
                                 crop.Save(outPath, ImageFormat.Jpeg);
                             }
                         }
@@ -711,76 +1881,6 @@ namespace SolidWorksMcpServer.Tools
             return 4.0 / 3.0;
         }
 
-        private static void ComputeInPlaneSpansIn(ResolvedTarget t, out double horizIn, out double vertIn)
-        {
-            horizIn = 12.0;
-            vertIn = 12.0;
-            if (t.BoxM == null || t.BoxM.Length < 6) return;
-
-            double dx = (t.BoxM[3] - t.BoxM[0]) * M_TO_IN;
-            double dy = (t.BoxM[4] - t.BoxM[1]) * M_TO_IN;
-            double dz = (t.BoxM[5] - t.BoxM[2]) * M_TO_IN;
-
-            if (t.Normal != null && t.Normal.Length >= 3)
-            {
-                double nx = Math.Abs(t.Normal[0]);
-                double ny = Math.Abs(t.Normal[1]);
-                double nz = Math.Abs(t.Normal[2]);
-                if (ny >= nx && ny >= nz)
-                {
-                    // Horizontal face (XZ plane): horiz = X, vert = Z
-                    horizIn = dx;
-                    vertIn = dz;
-                    return;
-                }
-                if (nx >= ny && nx >= nz)
-                {
-                    // Side vertical face (YZ plane): horiz = Z, vert = Y
-                    horizIn = dz;
-                    vertIn = dy;
-                    return;
-                }
-            }
-
-            // Default (front/vertical body or face): horiz = max(dx, dz), vert = dy
-            horizIn = Math.Max(dx, dz);
-            vertIn = dy;
-        }
-
-        private static double ResolveRotationDeg(
-            string grainDir,
-            string srcGrainAxis,
-            double explicitRot,
-            double horizIn,
-            double vertIn,
-            bool varyOffsets,
-            Random rng)
-        {
-            if (grainDir == "angle")
-                return ((explicitRot % 360.0) + 360.0) % 360.0;
-
-            if (srcGrainAxis == "none")
-                return varyOffsets ? (rng.Next(4) * 90.0) : 0.0;
-
-            bool wantHoriz;
-            if (grainDir == "horizontal") wantHoriz = true;
-            else if (grainDir == "vertical") wantHoriz = false;
-            else
-            {
-                // auto_long: align grain along longest dimension; alternate on near-squares if vary_offsets
-                if (Math.Abs(horizIn - vertIn) < 0.5 && varyOffsets)
-                    wantHoriz = (rng.Next(2) == 0);
-                else
-                    wantHoriz = (horizIn > vertIn);
-            }
-
-            bool srcIsVert = (srcGrainAxis != "horizontal");
-            if (srcIsVert)
-                return wantHoriz ? 90.0 : 0.0;
-            else
-                return wantHoriz ? 0.0 : 90.0;
-        }
-
         private static void ApplySolidColor(
             ISldWorks app,
             IModelDoc2 doc,
@@ -788,26 +1888,22 @@ namespace SolidWorksMcpServer.Tools
             string colorHex,
             string sheen,
             string p2mPreset,
+            string activeDisplayStateName,
             List<Dictionary<string, object>> appliedLog)
         {
             ParseHexRgb(colorHex, out int r, out int g, out int b);
-            double[] mp = BuildMaterialPropsForSheen(r / 255.0, g / 255.0, b / 255.0, sheen);
+            string p2mPath = ResolveP2mPath(app, p2mPreset, "solid_white");
+            IModelDocExtension ext = doc.Extension;
+
+            RenderMaterial rm = (RenderMaterial)ext.CreateRenderMaterial(p2mPath);
+            ApplySheen(rm, sheen);
+            rm.ColorForm = 0;
+            rm.PrimaryColor = (r & 0xFF) | ((g & 0xFF) << 8) | ((b & 0xFF) << 16);
+            rm.DoubleSided = true;
 
             foreach (ResolvedTarget t in targets)
             {
-                if (t.Entity is IBody2 body)
-                {
-                    body.MaterialPropertyValues2 = mp;
-                }
-                else if (t.Entity is IFace2 face)
-                {
-                    face.MaterialPropertyValues = mp;
-                }
-                else if (t.Entity is IFeature feat)
-                {
-                    feat.SetMaterialPropertyValues2(mp, (int)swInConfigurationOpts_e.swThisConfiguration, null);
-                }
-
+                rm.AddEntity(t.Entity);
                 appliedLog.Add(new Dictionary<string, object>
                 {
                     { "target", t.Name },
@@ -817,28 +1913,7 @@ namespace SolidWorksMcpServer.Tools
                 });
             }
 
-            // Ensure matte has zero reflectivity on the created color.p2m RenderMaterials
-            if (sheen == "matte")
-            {
-                object[] rms = doc.Extension.GetRenderMaterials2((int)swDisplayStateOpts_e.swThisDisplayState, null) as object[];
-                if (rms != null)
-                {
-                    HashSet<string> targetNames = new HashSet<string>(targets.Select(x => x.Name), StringComparer.OrdinalIgnoreCase);
-                    foreach (object rmo in rms)
-                    {
-                        IRenderMaterial rm = rmo as IRenderMaterial;
-                        if (rm == null) continue;
-                        object[] ents = rm.GetEntities() as object[];
-                        if (ents != null && ents.Any(e => e is IBody2 bd && targetNames.Contains(bd.Name)))
-                        {
-                            rm.Diffuse = 0.90;
-                            rm.Specular = 0.02;
-                            rm.Glossy = 0.0;
-                            rm.Reflectivity = 0.0;
-                        }
-                    }
-                }
-            }
+            AddRenderMaterialToActiveDisplayState(ext, rm, activeDisplayStateName, out _, out _);
         }
 
         private static void ApplyP2mPreset(
@@ -847,6 +1922,7 @@ namespace SolidWorksMcpServer.Tools
             List<ResolvedTarget> targets,
             string p2mPreset,
             string sheen,
+            string activeDisplayStateName,
             List<Dictionary<string, object>> appliedLog)
         {
             string p2mPath = ResolveP2mPath(app, p2mPreset, "satin_white");
@@ -866,8 +1942,7 @@ namespace SolidWorksMcpServer.Tools
                 });
             }
 
-            int id1 = 0, id2 = 0;
-            ext.AddDisplayStateSpecificRenderMaterial(rm, (int)swDisplayStateOpts_e.swThisDisplayState, null, out id1, out id2);
+            AddRenderMaterialToActiveDisplayState(ext, rm, activeDisplayStateName, out _, out _);
         }
 
         private static void RotateExistingAppearances(
@@ -875,6 +1950,7 @@ namespace SolidWorksMcpServer.Tools
             IModelDoc2 doc,
             List<ResolvedTarget> targets,
             double deltaDeg,
+            string activeDisplayStateName,
             List<Dictionary<string, object>> appliedLog)
         {
             IModelDocExtension ext = doc.Extension;
@@ -905,13 +1981,19 @@ namespace SolidWorksMcpServer.Tools
                 IRenderMaterial src = faceRm ?? featRm ?? bodyRm;
                 if (src == null) continue;
 
-                double oldRot = src.RotationAngle;
-                double newRot = (((oldRot + deltaDeg) % 360.0) + 360.0) % 360.0;
+                // Note: IRenderMaterial.RotationAngle getter returns RADIANS, while setter expects DEGREES!
+                double oldRotDeg = NormalizeAngleDeg(src.RotationAngle * RAD_TO_DEG);
+                double newRotDeg = NormalizeAngleDeg(oldRotDeg + deltaDeg);
 
-                if ((faceRm != null && faceRm.GetEntitiesCount() == 1 && t.Kind == "face") ||
-                    (bodyRm != null && bodyRm.GetEntitiesCount() == 1 && t.Kind == "body"))
+                string[] linkedStates = AsStringArray(src.GetLinkedDisplayStates());
+                bool sharedAcrossDisplayStates = !string.IsNullOrWhiteSpace(activeDisplayStateName) &&
+                    linkedStates.Any(s => !string.Equals(s, activeDisplayStateName, StringComparison.OrdinalIgnoreCase));
+
+                if (!sharedAcrossDisplayStates &&
+                    ((faceRm != null && faceRm.GetEntitiesCount() == 1 && t.Kind == "face") ||
+                     (bodyRm != null && bodyRm.GetEntitiesCount() == 1 && t.Kind == "body")))
                 {
-                    src.RotationAngle = newRot;
+                    src.RotationAngle = newRotDeg;
                 }
                 else
                 {
@@ -922,26 +2004,28 @@ namespace SolidWorksMcpServer.Tools
                     rmNew.FixedAspectRatio = src.FixedAspectRatio;
                     rmNew.Width = src.Width;
                     rmNew.Height = src.Height;
-                    rmNew.RotationAngle = newRot;
+                    rmNew.RotationAngle = newRotDeg;
+                    rmNew.XPosition = src.XPosition;
+                    rmNew.YPosition = src.YPosition;
                     rmNew.DoubleSided = src.DoubleSided;
                     rmNew.Ambient = src.Ambient;
                     rmNew.Diffuse = src.Diffuse;
                     rmNew.Specular = src.Specular;
+                    rmNew.Glossy = src.Glossy;
                     rmNew.Reflectivity = src.Reflectivity;
                     rmNew.ColorForm = src.ColorForm;
                     rmNew.PrimaryColor = src.PrimaryColor;
                     rmNew.AddEntity(t.Entity);
 
-                    int id1 = 0, id2 = 0;
-                    ext.AddDisplayStateSpecificRenderMaterial(rmNew, (int)swDisplayStateOpts_e.swThisDisplayState, null, out id1, out id2);
+                    AddRenderMaterialToActiveDisplayState(ext, rmNew, activeDisplayStateName, out _, out _);
                 }
 
                 appliedLog.Add(new Dictionary<string, object>
                 {
                     { "target", t.Name },
                     { "kind", t.Kind },
-                    { "old_rotation_deg", Math.Round(oldRot, 1) },
-                    { "new_rotation_deg", Math.Round(newRot, 1) }
+                    { "old_rotation_deg", Math.Round(oldRotDeg, 1) },
+                    { "new_rotation_deg", Math.Round(newRotDeg, 1) }
                 });
             }
         }
@@ -955,24 +2039,6 @@ namespace SolidWorksMcpServer.Tools
                 !int.TryParse(h.Substring(4, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out b))
             {
                 throw new ArgumentException("Invalid color_hex (expected 6-digit hex like #C6E3E8): " + hex);
-            }
-        }
-
-        private static double[] BuildMaterialPropsForSheen(double r, double g, double b, string sheen)
-        {
-            // [R, G, B, Ambient, Diffuse, Specularity, Shininess, Transparency, Emission]
-            switch (sheen)
-            {
-                case "matte":
-                    return new[] { r, g, b, 1.0, 0.90, 0.02, 0.05, 0.0, 0.0 };
-                case "semi_gloss":
-                    return new[] { r, g, b, 1.0, 0.95, 0.55, 0.35, 0.0, 0.0 };
-                case "gloss":
-                    return new[] { r, g, b, 1.0, 1.00, 0.75, 0.60, 0.0, 0.0 };
-                case "metallic":
-                    return new[] { r, g, b, 1.0, 0.85, 0.70, 0.50, 0.0, 0.0 };
-                default: // satin
-                    return new[] { r, g, b, 1.0, 0.95, 0.38, 0.25, 0.0, 0.0 };
             }
         }
 

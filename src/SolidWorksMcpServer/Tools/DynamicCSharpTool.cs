@@ -118,7 +118,6 @@ namespace SolidWorksMcpServer.Tools
             src.AppendLine("        }");
             src.AppendLine("        finally");
             src.AppendLine("        {");
-            src.AppendLine("            SwConnectionManager.ClearInputDimValBaseline();");
             src.AppendLine("            if (__swMcpHasInputDim && swApp != null) { try { swApp.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swInputDimValOnCreate, __swMcpPrevInputDim); } catch { } }");
             src.AppendLine("        }");
             src.AppendLine("    }");
@@ -679,6 +678,10 @@ namespace SolidWorksMcpServer.Tools
             };
 
             string targetDocArg = JsonHelper.GetString(args, "target_doc", string.Empty);
+            if (app != null)
+            {
+                try { SwConnectionManager.SuppressInputDimValRememberingBaseline(app); } catch { }
+            }
 
             try
             {
@@ -737,11 +740,12 @@ namespace SolidWorksMcpServer.Tools
                             string.Equals(trampExType, "System.IO.FileNotFoundException", StringComparison.OrdinalIgnoreCase) ||
                             string.Equals(trampExType, "System.BadImageFormatException", StringComparison.OrdinalIgnoreCase) ||
                             string.Equals(trampExType, "System.TypeLoadException", StringComparison.OrdinalIgnoreCase) ||
-                            trampErr.IndexOf("Could not load file or assembly 'SolidWorks.Interop", StringComparison.OrdinalIgnoreCase) >= 0;
+                            trampErr.IndexOf("Could not load file or assembly 'SolidWorks.Interop", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            TrampolineBridge.IsHelperAbiMismatch(trampExType, trampErr);
 
                         if (isInteropBindingFailure)
                         {
-                            logs.Add("WARNING: Trampoline Layer B hit interop binding error (" + trampExType + ": " + trampErr + "); falling back to out-of-process Layer A.");
+                            logs.Add("WARNING: Trampoline Layer B hit interop/helper ABI binding error (" + trampExType + ": " + trampErr + "); falling back to out-of-process Layer A.");
                         }
                         else
                         {
@@ -815,6 +819,13 @@ namespace SolidWorksMcpServer.Tools
                     details = ex.ToString(),
                     logs = logs
                 }, isError: true);
+            }
+            finally
+            {
+                if (app != null)
+                {
+                    try { SwConnectionManager.RestoreInputDimValToBaseline(app); } catch { }
+                }
             }
         }
     }

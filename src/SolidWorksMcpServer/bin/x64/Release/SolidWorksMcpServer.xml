@@ -355,6 +355,9 @@
         <member name="M:SolidWorksMcpServer.Tools.SwHelper.Rebuild(SolidWorks.Interop.sldworks.IModelDoc2,System.Boolean)">
             <summary>Rebuilds the document using EditRebuild3() (or ForceRebuild3(false) when force = true).</summary>
         </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.SetComponentConfigurationAndDisplayState(SolidWorks.Interop.sldworks.IComponent2,System.String,System.String,System.String@,System.String@,System.String@)">
+            <summary>Sets an assembly component's ReferencedConfiguration and syncs ReferencedDisplayState2 to the configuration's linked/active Display State.</summary>
+        </member>
         <member name="T:SolidWorksMcpServer.Tools.SwSketchScope">
             <summary>Fluent 2D sketch drawing scope with explicit mm/in/m units inside an active SOLIDWORKS sketch.</summary>
         </member>
@@ -397,8 +400,10 @@
         <member name="T:SolidWorksMcpServer.Tools.AppearanceTools">
             <summary>
             Fast, native 1-call appearance and texturing tool (sw_apply_appearance) with
-            selection-aware face/body disambiguation, automatic long-ways wood grain alignment,
-            multi-board sheet slicing, non-repetitive offset variation, seam checks, and viewport preservation.
+            configuration + linked Display State isolation, selection-aware face/body disambiguation,
+            3D Box-Mapping wood grain alignment (including companion +90 deg YZ side-face grain fix),
+            without-replacement slice permutation, per-body bounding-box UV anchoring, seam checks,
+            and viewport preservation.
             </summary>
         </member>
     </members>

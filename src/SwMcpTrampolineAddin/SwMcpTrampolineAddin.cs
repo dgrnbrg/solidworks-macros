@@ -99,7 +99,8 @@ namespace SwMcpTrampolineAddin
                 { "addin_guid", "7F4B2C91-8A1E-4D63-B502-E9A41D3C8F72" },
                 { "interop_version", interopVersion },
                 { "loaded_payloads", _payloadAssemblies.Count },
-                { "loaded_helpers", _helperAssembliesByName.Count }
+                { "loaded_helpers", _helperAssembliesByName.Count },
+                { "helper_shas", new Dictionary<string, string>(_helperShaByName) }
             });
         }
 

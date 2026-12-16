@@ -58,7 +58,8 @@ namespace SolidWorksMcpServer.Tools
                         "TopComponents", "MakeTransform", "MateEntities",
                         "MateByPrincipalPlanes", "BatchDeleteComponents",
                         "BatchDeleteMates", "BatchDeleteMatesForComponents",
-                        "MoveComponentsToFolder", "BeginEditPartInAssembly",
+                        "MoveComponentsToFolder", "SetComponentConfigurationAndDisplayState",
+                        "BeginEditPartInAssembly",
                         "AddInContextRelation", "ConvertEntitiesInContext",
                         "EndEditPartInAssembly"
                     }

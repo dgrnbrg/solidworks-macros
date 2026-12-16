@@ -6,6 +6,8 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyConfiguration("")]
 [assembly: AssemblyCompany("Shop CAD Automation")]
 [assembly: AssemblyProduct("SolidWorksMcpServer")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+// Unique build-time AssemblyVersion ("1.0.*") prevents .NET Framework 4.x CLR Fusion
+// from binding hot-reloaded DynamicSwScript assemblies in SwMcpTrampolineAddin to a
+// previously byte-loaded SolidWorksMcpServer 1.0.0.0 instance in SLDWORKS.exe's AppDomain.
+[assembly: AssemblyVersion("1.0.*")]
 [assembly: ComVisible(false)]
