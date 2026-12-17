@@ -33,24 +33,24 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_route_cable_or_loom",
-                Description = "Create solid/hollow cable or loom sweeps (or batch via 'routes') from waypoints or u_loop_spec, validating bend radius and clearances.",
+                Description = "Create solid/hollow cable or loom sweeps (or batch 'routes') from waypoints or u_loop_spec.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "target_doc", JsonHelper.Prop("string", "Part or assembly title/path.") },
-                    { "target_component", JsonHelper.Prop("string", "Target component path.") },
-                    { "create_part_path", JsonHelper.Prop("string", "New .SLDPRT path to create.") },
-                    { "insert_into_assembly", JsonHelper.Prop("boolean", "Insert and mate new part into assembly.", true) },
-                    { "waypoints", JsonHelper.ArrayProp("object", "3D waypoints [[x,y,z], ...].") },
-                    { "waypoint_frame", JsonHelper.Prop("string", "Frame for waypoints/u_loop_spec.", "assembly", new[] { "assembly", "local" }) },
-                    { "u_loop_spec", JsonHelper.Prop("object", "U-loop spec: {plane_axis ('X'|'Y'|'Z'), x_pos, z_front, z_rear, bend_radius, y_bottom, y_front_top, y_rear_top}.") },
-                    { "outer_diameter_mm", JsonHelper.Prop("number", "Outer diameter (mm).") },
-                    { "wall_thickness_mm", JsonHelper.Prop("number", "Hollow wall thickness (mm; 0=solid).", 0.0) },
-                    { "min_bend_radius_mm", JsonHelper.Prop("number", "Min bend radius (mm; 0=3*D).", 0.0) },
-                    { "enforce_min_bend_radius", JsonHelper.Prop("boolean", "Fail on min bend radius violation.", false) },
-                    { "clearance_check_components", JsonHelper.ArrayProp("string", "Components for clearance/interference check.") },
-                    { "feature_name", JsonHelper.Prop("string", "Sweep feature name.", "Cable_Route_Sweep") },
-                    { "routes", JsonHelper.ArrayProp("object", "Batch route spec dicts.") },
-                    { "units", JsonHelper.Prop("string", "Units: mm or in.", "mm") }
+                    { "target_doc", JsonHelper.Prop("string", null) },
+                    { "target_component", JsonHelper.Prop("string", null) },
+                    { "create_part_path", JsonHelper.Prop("string", null) },
+                    { "insert_into_assembly", JsonHelper.Prop("boolean", null, true) },
+                    { "waypoints", JsonHelper.ArrayProp("object", "3D [[x,y,z], ...].") },
+                    { "waypoint_frame", JsonHelper.Prop("string", null, "assembly", new[] { "assembly", "local" }) },
+                    { "u_loop_spec", JsonHelper.Prop("object", "U-loop {plane_axis, x_pos, z_front, z_rear, bend_radius, y_bottom, y_front_top, y_rear_top}.") },
+                    { "outer_diameter_mm", JsonHelper.Prop("number", null) },
+                    { "wall_thickness_mm", JsonHelper.Prop("number", null, 0.0) },
+                    { "min_bend_radius_mm", JsonHelper.Prop("number", null, 0.0) },
+                    { "enforce_min_bend_radius", JsonHelper.Prop("boolean", null, false) },
+                    { "clearance_check_components", JsonHelper.ArrayProp("string", null) },
+                    { "feature_name", JsonHelper.Prop("string", null, "Cable_Route_Sweep") },
+                    { "routes", JsonHelper.ArrayProp("object", "Batch route specs.") },
+                    { "units", JsonHelper.Prop("string", null, "mm") }
                 }),
                 Handler = args => HandleRouteCableOrLoom(swMgr, args)
             });
@@ -58,25 +58,25 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_verify_motion_stroke",
-                Description = "Verify multi-stop linear/rotary motion travel, rail/switch checks, and subset interference, then restore resting pose.",
+                Description = "Verify multi-stop linear/rotary motion travel, rail/switch checks, and subset interference.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "target_doc", JsonHelper.Prop("string", "Assembly title/path.") },
-                    { "moving_component", JsonHelper.Prop("string", "Moving component name/path.") },
-                    { "drive_mode", JsonHelper.Prop("string", "Drive type.", "distance", new[] { "distance", "angle" }) },
-                    { "drive_entity_a", JsonHelper.Prop("string", "Fixed plane/face selector.") },
-                    { "drive_entity_b", JsonHelper.Prop("string", "Moving plane/face selector.") },
-                    { "existing_drive_mate", JsonHelper.Prop("string", "Existing Distance/Angle mate to drive.") },
-                    { "flip_drive_dimension", JsonHelper.Prop("boolean", "Flip drive direction.", false) },
-                    { "alignment", JsonHelper.Prop("string", "Temporary mate alignment.", "closest", new[] { "closest", "aligned", "anti_aligned" }) },
-                    { "suppress_mates", JsonHelper.ArrayProp("string", "Mates to suppress during sweep.") },
-                    { "suppress_components", JsonHelper.ArrayProp("string", "Components to suppress during sweep.") },
-                    { "stops", JsonHelper.ArrayProp("object", "Stops: [{label, value}].") },
-                    { "rail_checks", JsonHelper.ArrayProp("object", "Rail checks: [{rail_component, bearing_components:[], axis:[ax,ay,az]}].") },
-                    { "limit_switch_checks", JsonHelper.ArrayProp("object", "Switch checks: [{switch_component, striker_component, actuation_axis:[ax,ay,az], min_housing_clearance_mm}].") },
-                    { "clearance_check_components", JsonHelper.ArrayProp("string", "Component subset for interference check.") },
-                    { "ignore_pairs", JsonHelper.ArrayProp("object", "Pairs [{component_a, component_b}] to ignore.") },
-                    { "units", JsonHelper.Prop("string", "Units: mm or in.") }
+                    { "target_doc", JsonHelper.Prop("string", null) },
+                    { "moving_component", JsonHelper.Prop("string", null) },
+                    { "drive_mode", JsonHelper.Prop("string", null, "distance", new[] { "distance", "angle" }) },
+                    { "drive_entity_a", JsonHelper.Prop("string", null) },
+                    { "drive_entity_b", JsonHelper.Prop("string", null) },
+                    { "existing_drive_mate", JsonHelper.Prop("string", null) },
+                    { "flip_drive_dimension", JsonHelper.Prop("boolean", null, false) },
+                    { "alignment", JsonHelper.Prop("string", null, "closest", new[] { "closest", "aligned", "anti_aligned" }) },
+                    { "suppress_mates", JsonHelper.ArrayProp("string", null) },
+                    { "suppress_components", JsonHelper.ArrayProp("string", null) },
+                    { "stops", JsonHelper.ArrayProp("object", "Stops [{label, value}].") },
+                    { "rail_checks", JsonHelper.ArrayProp("object", "Rail checks [{rail_component, bearing_components, axis}].") },
+                    { "limit_switch_checks", JsonHelper.ArrayProp("object", "Switch checks [{switch_component, striker_component, actuation_axis}].") },
+                    { "clearance_check_components", JsonHelper.ArrayProp("string", null) },
+                    { "ignore_pairs", JsonHelper.ArrayProp("object", null) },
+                    { "units", JsonHelper.Prop("string", "mm or in.") }
                 }, "moving_component", "stops"),
                 Handler = args => HandleVerifyMotionStroke(swMgr, args)
             });

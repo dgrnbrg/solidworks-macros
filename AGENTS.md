@@ -40,7 +40,7 @@ Once the user gives the go-ahead for a safe deploy window, complete the entire s
 ## 5. SolidWorks MCP Architecture, Token Budget & Hot-Reload Invariants
 - **Zero-Restart Hot-Reload & Unlocked `bin/`**: Never lock `bin/` or require restarting SOLIDWORKS 2026 Connected for C# `SwHelper`/server edits. All worker and in-process execution must run from shadow-copied (`%TEMP%\sw-mcp-shadow\`) or byte-loaded (`Assembly.Load(peBytes, pdbBytes)` via `SwMcpTrampolineAddin`) assemblies, with disk-persisted Roslyn caching (`%LOCALAPPDATA%\sw-mcp\roslyn-cache\`).
 - **4-Level Progressive Disclosure on `tools/list`**:
-  1. **L0 Eager Core (`<= 12` tools, `< 180` tok each target)**: Keep only the core daily tools `"eager": true` in `mcp_config.json`; strip `agent_id` boilerplate (except `sw_connect_status`), JSON-Schema noise (`title`, `$comment`, `default: null`, nullable `anyOf`), and internal C# workaround prose from schemas.
+  1. **L0 Eager Core (`<= 13` tools, `< 180` tok each target)**: Keep only the core daily tools `"eager": true` in `mcp_config.json`; strip `agent_id` boilerplate (except `sw_connect_status`), JSON-Schema noise (`title`, `$comment`, `default: null`, nullable `anyOf`), and internal C# workaround prose from schemas.
   2. **L1 Procedural Rules**: Keep workflow/routing guidance in `.agents/plugins/solidworks/skills/solidworks/SKILL.md`, not in tool descriptions.
   3. **L2 Helper Discovery**: Expose `SwHelper` signatures and unit conventions dynamically via XML-reflected `sw_inspect_helpers` (`<GenerateDocumentationFile>true</GenerateDocumentationFile>`).
   4. **L3 Self-Healing Diagnostics**: Return fuzzy-matched `SwHelper`/COM signature hints on Roslyn compile errors (`CS0103`, `CS0117`, `CS1061`, `CS1501`, `CS1503`).

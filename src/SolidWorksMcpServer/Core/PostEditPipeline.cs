@@ -20,11 +20,11 @@ namespace SolidWorksMcpServer.Core
             if (props == null)
                 return;
             if (!props.ContainsKey("save_after"))
-                props["save_after"] = JsonHelper.Prop("boolean", "Save after edit.", false);
+                props["save_after"] = JsonHelper.Prop("boolean", null, false);
             if (!props.ContainsKey("capture_quad"))
-                props["capture_quad"] = JsonHelper.Prop("boolean", "Capture quad PNG.", false);
+                props["capture_quad"] = JsonHelper.Prop("boolean", null, false);
             if (!props.ContainsKey("return_summary"))
-                props["return_summary"] = JsonHelper.Prop("boolean", "Return compact summary.", defaultReturnSummary);
+                props["return_summary"] = JsonHelper.Prop("boolean", null, defaultReturnSummary);
         }
 
         public static McpToolResult Apply(

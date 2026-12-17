@@ -17,14 +17,14 @@ namespace SolidWorksMcpServer.Tools
                 {
                     "DocUi", new[]
                     {
-                        "Activate", "SuppressUiUpdates", "SuppressDimensionInputPopup",
-                        "MinimizeCefUiNoise", "SaveSilent", "Rebuild"
+                        "Activate", "OpenDocSilent", "SuppressUiUpdates", "SuppressDimensionInputPopup",
+                        "MinimizeCefUiNoise", "SaveSilent", "Rebuild", "RebuildAll"
                     }
                 },
                 {
                     "Select", new[]
                     {
-                        "Select", "SelectRay", "SelectRayMm", "ClearSelection",
+                        "Select", "SelectAt", "SelectRay", "SelectRayMm", "ClearSelection", "ClearSel",
                         "DeleteSelectionSafe", "FindPlanarFace", "FindPartPlanarFace",
                         "IsPlanarSolidFaceSelected", "TryResolvePlanarSolidFaceForHole",
                         "FindCylindricalFace", "SelectSketchObject"
@@ -33,9 +33,11 @@ namespace SolidWorksMcpServer.Tools
                 {
                     "Sketch", new[]
                     {
-                        "SketchOn", "InsertSketchSafe", "CreateCornerRectangleSafe",
-                        "CreateCenterRectangleSafe", "CreateSlot2D", "ProjectModelToSketch2D",
-                        "ProjectModelMmToSketch2D", "GetVisibleSketchNames", "HideSketches",
+                        "SketchOn", "InsertSketchSafe", "CreateLine2D",
+                        "CreatePolyline2D", "CreatePolylineMm", "CreatePolylineIn",
+                        "CreateCornerRectangleSafe", "CreateCenterRectangleSafe", "CreateSlot2D",
+                        "ProjectModelToSketch2D", "ProjectModelMmToSketch2D",
+                        "GetVisibleSketchNames", "HideSketches",
                         "GetConstrainedStatusLabel", "FullyDefineActiveSketch",
                         "NormalizeSketchRelationName", "AddSketchDimension",
                         "UpsertDimensionEquation", "BuildSketchHealthSummary"
@@ -45,18 +47,21 @@ namespace SolidWorksMcpServer.Tools
                     "Feature", new[]
                     {
                         "MakeOffsetPlane", "MakeOffsetPlaneMm", "MakeOffsetPlaneIn",
-                        "ExtrudeBossM", "ExtrudeBossMm", "ExtrudeBossIn",
-                        "ExtrudeCutM", "ExtrudeCutMm", "ExtrudeCutIn",
+                        "ExtrudeBoss", "ExtrudeBossM", "ExtrudeBossMm", "ExtrudeBossIn",
+                        "ExtrudeCut", "ExtrudeCutM", "ExtrudeCutMm", "ExtrudeCutIn",
                         "FilletMm", "FilletIn", "ChamferMm", "ChamferIn",
-                        "SetParam", "SetParamMm", "SetParamIn", "GetParam", "GetParamMm",
+                        "SetParam", "SetParamM", "SetParamMm", "SetParamIn",
+                        "GetParam", "GetParamMm", "GetParamIn",
                         "BatchDeleteFeatures", "EditHoleWizardLocations"
                     }
                 },
                 {
                     "Assembly", new[]
                     {
-                        "TopComponents", "MakeTransform", "MateEntities",
-                        "MateByPrincipalPlanes", "BatchDeleteComponents",
+                        "TopComponents", "AddComponent", "MakeTransform",
+                        "AddMate", "AddCoincidentMate", "AddDistanceMate",
+                        "AddDistanceMateMm", "AddDistanceMateIn", "AddConcentricMate",
+                        "MateEntities", "MateByPrincipalPlanes", "BatchDeleteComponents",
                         "BatchDeleteMates", "BatchDeleteMatesForComponents",
                         "MoveComponentsToFolder", "SetComponentConfigurationAndDisplayState",
                         "BeginEditPartInAssembly",
@@ -88,6 +93,10 @@ namespace SolidWorksMcpServer.Tools
                     {
                         "filter",
                         JsonHelper.Prop("string", "Name/summary filter.")
+                    },
+                    {
+                        "include_summaries",
+                        JsonHelper.Prop("boolean", "Include XML summaries.")
                     }
                 }),
                 Handler = args => HandleInspectHelpers(args)
@@ -156,7 +165,12 @@ namespace SolidWorksMcpServer.Tools
             }
 
             HashSet<string> targetNames = new HashSet<string>(DomainMethodMap[matchedDomain], StringComparer.OrdinalIgnoreCase);
+            bool includeSummaries = args != null && args.ContainsKey("include_summaries")
+                ? JsonHelper.GetBool(args, "include_summaries", false)
+                : !string.IsNullOrEmpty(filter);
+
             List<Dictionary<string, object>> entries = new List<Dictionary<string, object>>();
+            List<string> compactSignatures = new List<string>();
 
             foreach (MethodInfo mi in swHelperMethods)
             {
@@ -164,10 +178,14 @@ namespace SolidWorksMcpServer.Tools
                 string sig = FormatSignature("SwHelper", mi);
                 string summary = LookupXmlSummary(xmlDocs, mi);
                 if (!MatchesFilter(mi.Name, summary + " " + sig, filter)) continue;
-                Dictionary<string, object> entry = new Dictionary<string, object> { { "signature", sig } };
-                if (!string.IsNullOrEmpty(summary))
-                    entry["summary"] = summary;
-                entries.Add(entry);
+                compactSignatures.Add(sig);
+                if (includeSummaries)
+                {
+                    Dictionary<string, object> entry = new Dictionary<string, object> { { "signature", sig } };
+                    if (!string.IsNullOrEmpty(summary))
+                        entry["summary"] = summary;
+                    entries.Add(entry);
+                }
             }
 
             if (string.Equals(matchedDomain, "Sketch", StringComparison.OrdinalIgnoreCase))
@@ -177,19 +195,26 @@ namespace SolidWorksMcpServer.Tools
                     string sig = FormatSignature("SwSketchScope", mi);
                     string summary = LookupXmlSummary(xmlDocs, mi);
                     if (!MatchesFilter("SwSketchScope." + mi.Name, summary + " " + sig, filter)) continue;
-                    Dictionary<string, object> entry = new Dictionary<string, object> { { "signature", sig } };
-                    if (!string.IsNullOrEmpty(summary))
-                        entry["summary"] = summary;
-                    entries.Add(entry);
+                    compactSignatures.Add(sig);
+                    if (includeSummaries)
+                    {
+                        Dictionary<string, object> entry = new Dictionary<string, object> { { "signature", sig } };
+                        if (!string.IsNullOrEmpty(summary))
+                            entry["summary"] = summary;
+                        entries.Add(entry);
+                    }
                 }
             }
 
             Dictionary<string, object> res = new Dictionary<string, object>
             {
                 { "domain", matchedDomain },
-                { "count", entries.Count },
-                { "helpers", entries }
+                { "count", compactSignatures.Count }
             };
+            if (includeSummaries)
+                res["helpers"] = entries;
+            else
+                res["signatures"] = compactSignatures;
             if (!string.IsNullOrEmpty(filter))
                 res["filter"] = filter;
             return McpToolResult.JsonText(res);
@@ -265,11 +290,17 @@ namespace SolidWorksMcpServer.Tools
                 try
                 {
                     string asmLoc = typeof(SwHelper).Assembly.Location;
-                    string[] candidates = new[]
+                    string origBin = Environment.GetEnvironmentVariable("SOLIDWORKS_MCP_ORIGINAL_BIN_DIR") ?? string.Empty;
+                    List<string> candidates = new List<string>
                     {
                         Path.ChangeExtension(asmLoc, ".xml"),
                         Path.Combine(Path.GetDirectoryName(asmLoc) ?? string.Empty, "SwHelper.xml")
                     };
+                    if (!string.IsNullOrWhiteSpace(origBin))
+                    {
+                        candidates.Add(Path.Combine(origBin, "SolidWorksMcpServer.xml"));
+                        candidates.Add(Path.Combine(origBin, "SwHelper.xml"));
+                    }
                     string xmlPath = candidates.FirstOrDefault(File.Exists);
                     if (!string.IsNullOrEmpty(xmlPath))
                     {

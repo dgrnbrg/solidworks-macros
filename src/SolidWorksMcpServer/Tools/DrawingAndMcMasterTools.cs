@@ -40,26 +40,26 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_install_fastener_stack",
-                Description = "Install fastener stacks (bolt + washers + nuts) or individual McMaster hardware items/placements into an assembly, mate Concentric+Coincident, and group into 'McMaster Hardware'.",
+                Description = "Install McMaster fastener stacks or items into an assembly, mate Concentric+Coincident, and group in folder.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "stacks", JsonHelper.ArrayProp("object", "Joint stack specs [{label, hole_component, holes:[[x,y,z],...], axis:[ax,ay,az], head_face_component, nut_face_component, bolt_pn, head_washer_pn, nut_washer_pn, nut_pn, jam_nut_pn, clock_angle_deg, lock_rotation}].") },
-                    { "mcmaster_pn", JsonHelper.Prop("string", "Single SKU mode: McMaster part number.") },
-                    { "description", JsonHelper.Prop("string", "Short description for BOM/search.", "Fastener") },
-                    { "part_path", JsonHelper.Prop("string", "Explicit path to McMaster .SLDPRT.") },
-                    { "hole_face_or_edge_tokens", JsonHelper.ArrayProp("string", "Target hole face/edge tokens.") },
-                    { "placements", JsonHelper.ArrayProp("object", "3D poses/mate targets [{position:[x,y,z], axis:[ax,ay,az], clock_angle_deg, hole_token, bearing_face_token, flip_mate, lock_rotation}].") },
-                    { "items", JsonHelper.ArrayProp("object", "Batch hardware items [{mcmaster_pn, description, part_path, placements, hole_face_or_edge_tokens, create_mates, folder_name}].") },
-                    { "units", JsonHelper.Prop("string", "Units: mm or in.") },
-                    { "library_dir", JsonHelper.Prop("string", "Hardware library folder.") },
-                    { "download_if_missing", JsonHelper.Prop("boolean", "Download missing McMaster .SLDPRT via Add-in.", true) },
-                    { "folder_name", JsonHelper.Prop("string", "FeatureManager folder name.", "McMaster Hardware") },
-                    { "create_mates", JsonHelper.Prop("boolean", "Create Concentric + Coincident mates.", true) },
-                    { "lock_rotation_or_clock_flat", JsonHelper.Prop("boolean", "Lock Concentric rotation.", false) },
-                    { "allow_placeholder_generation", JsonHelper.Prop("boolean", "Allow placeholder geometry if download unavailable.", false) },
-                    { "nominal_diameter_mm", JsonHelper.Prop("number", "Placeholder diameter (mm).", 5.0) },
-                    { "nominal_length_mm", JsonHelper.Prop("number", "Placeholder length (mm).", 10.0) },
-                    { "target_doc", JsonHelper.Prop("string", "Assembly title/path.") }
+                    { "stacks", JsonHelper.ArrayProp("object", "Joint stacks [{hole_component, holes:[[x,y,z]], axis, bolt_pn, head_washer_pn, nut_washer_pn, nut_pn}].") },
+                    { "mcmaster_pn", JsonHelper.Prop("string", null) },
+                    { "description", JsonHelper.Prop("string", null, "Fastener") },
+                    { "part_path", JsonHelper.Prop("string", null) },
+                    { "hole_face_or_edge_tokens", JsonHelper.ArrayProp("string", null) },
+                    { "placements", JsonHelper.ArrayProp("object", "Poses [{position:[x,y,z], axis:[ax,ay,az], hole_token, bearing_face_token}].") },
+                    { "items", JsonHelper.ArrayProp("object", "Batch [{mcmaster_pn, part_path, placements}].") },
+                    { "units", JsonHelper.Prop("string", "mm or in.") },
+                    { "library_dir", JsonHelper.Prop("string", null) },
+                    { "download_if_missing", JsonHelper.Prop("boolean", null, true) },
+                    { "folder_name", JsonHelper.Prop("string", null, "McMaster Hardware") },
+                    { "create_mates", JsonHelper.Prop("boolean", null, true) },
+                    { "lock_rotation_or_clock_flat", JsonHelper.Prop("boolean", null, false) },
+                    { "allow_placeholder_generation", JsonHelper.Prop("boolean", null, false) },
+                    { "nominal_diameter_mm", JsonHelper.Prop("number", null, 5.0) },
+                    { "nominal_length_mm", JsonHelper.Prop("number", null, 10.0) },
+                    { "target_doc", JsonHelper.Prop("string", null) }
                 }),
                 Handler = args => FastenerStackInstaller.HandleInstallFastenerStack(swMgr, args)
             });
@@ -81,24 +81,23 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_create_exploded_assembly_view",
-                Description = "Create/update an exploded assembly view with directional/compound steps, 3D explode lines, and 2D overlap checks.",
-                // Internal notes: uses SelectData.Mark = 1, clears Chain1 AutoExplode, and calls InsertExplodeLineSketch -> CreateLine.
+                Description = "Create/update exploded assembly view with directional steps, 3D explode lines, and overlap checks.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "configuration", JsonHelper.Prop("string", "Target configuration name.") },
-                    { "create_configuration_if_missing", JsonHelper.Prop("boolean", "Create configuration if missing.", true) },
-                    { "explode_view_name", JsonHelper.Prop("string", "Exploded view feature name.") },
-                    { "clear_existing_steps", JsonHelper.Prop("boolean", "Clear existing explode steps before adding.", true) },
-                    { "auto_explode", JsonHelper.Prop("boolean", "Run AutoExplode on <=20-component assemblies when no steps given.", false) },
-                    { "show_exploded", JsonHelper.Prop("boolean", "Display assembly in exploded state.", true) },
-                    { "steps", JsonHelper.ArrayProp("object", "Steps [{component_name, component_names, distance, direction_index, axis, reverse, vector, motions, units}].") },
-                    { "create_explode_lines", JsonHelper.Prop("boolean", "Auto-generate 3D explode-line trajectories.", true) },
-                    { "explode_lines", JsonHelper.ArrayProp("object", "Explicit 3D explode lines [{from, to, waypoints, units}].") },
-                    { "check_projected_overlap", JsonHelper.Prop("boolean", "Check 2D projected bounding-box overlaps.", true) },
-                    { "projection_view", JsonHelper.Prop("string", "Camera view for overlap check.", "*Isometric") },
-                    { "projection_views", JsonHelper.ArrayProp("string", "Multiple camera views for overlap check.") },
-                    { "overlap_threshold_fraction", JsonHelper.Prop("number", "Min overlap fraction (0..1) to flag.", 0.15) },
-                    { "target_doc", JsonHelper.Prop("string", "Assembly title/path.") }
+                    { "configuration", JsonHelper.Prop("string", null) },
+                    { "create_configuration_if_missing", JsonHelper.Prop("boolean", null, true) },
+                    { "explode_view_name", JsonHelper.Prop("string", null) },
+                    { "clear_existing_steps", JsonHelper.Prop("boolean", null, true) },
+                    { "auto_explode", JsonHelper.Prop("boolean", null, false) },
+                    { "show_exploded", JsonHelper.Prop("boolean", null, true) },
+                    { "steps", JsonHelper.ArrayProp("object", "Steps [{component_names, distance, axis, reverse, vector, motions, units}].") },
+                    { "create_explode_lines", JsonHelper.Prop("boolean", null, true) },
+                    { "explode_lines", JsonHelper.ArrayProp("object", "3D lines [{from, to, waypoints, units}].") },
+                    { "check_projected_overlap", JsonHelper.Prop("boolean", null, true) },
+                    { "projection_view", JsonHelper.Prop("string", null, "*Isometric") },
+                    { "projection_views", JsonHelper.ArrayProp("string", null) },
+                    { "overlap_threshold_fraction", JsonHelper.Prop("number", null, 0.15) },
+                    { "target_doc", JsonHelper.Prop("string", null) }
                 }),
                 Handler = args => HandleExplodedView(swMgr, args)
             });
@@ -106,26 +105,25 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_create_fabrication_drawing",
-                Description = "Generate a single- or multi-sheet .SLDDRW drawing / assembly guide with BOM, balloons, title block, and PDF export.",
-                // Internal notes: loads .slddrt via SetupSheet5 toggle/NewSheet4, cleans title block in EditTemplate, uses SetDisplayMode3, GetOutline auto-fit, SetColumnType3 + MoveRow + SetKeepLinkedToBOM.
+                Description = "Generate single- or multi-sheet .SLDDRW drawing / assembly guide with BOM, balloons, title block, and PDF.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "source_model_path", JsonHelper.Prop("string", "Source .SLDPRT or .SLDASM path.") },
-                    { "mode", JsonHelper.Prop("string", "Drawing mode.", "workshop_sheet", new[] { "workshop_sheet", "assembly_guide", "sendcutsend_vendor", "machine_shop_vendor" }) },
-                    { "sheet_size", JsonHelper.Prop("string", "Paper size.", "tabloid_11x17", new[] { "letter_8_5x11", "letter_portrait", "tabloid_11x17", "c_landscape", "d_landscape" }) },
-                    { "sheet_format_path", JsonHelper.Prop("string", "Explicit .slddrt sheet format path.") },
-                    { "configuration", JsonHelper.Prop("string", "Default model configuration for Sheet 1.") },
-                    { "display_mode", JsonHelper.Prop("string", "Default view display mode.", "shaded_with_edges", new[] { "shaded_with_edges", "shaded", "hlr", "hlg", "wireframe" }) },
-                    { "include_exploded_view", JsonHelper.Prop("boolean", "Add exploded isometric view if assembly.", true) },
-                    { "include_flat_pattern", JsonHelper.Prop("boolean", "Add flat pattern view if sheet metal.", false) },
-                    { "sheets", JsonHelper.ArrayProp("object", "Multi-sheet specs [{name, title, configuration, exploded, display_mode, views, bom, notes, note_specs, title_block}].") },
-                    { "bom", JsonHelper.Prop("object", "Declarative BOM table spec for Sheet 1.") },
-                    { "only_balloon_components", JsonHelper.ArrayProp("string", "Components to balloon on default sheet.") },
-                    { "exclude_balloon_components", JsonHelper.ArrayProp("string", "Components to exclude from ballooning.") },
-                    { "title_block", JsonHelper.Prop("object", "Title-block fields {dwg_no, title, rev, material, finish, company, units_note, shop_note, ...}.") },
-                    { "save_drw_path", JsonHelper.Prop("string", "Output .SLDDRW path.") },
-                    { "export_pdf", JsonHelper.Prop("boolean", "Export multi-sheet .PDF.", true) },
-                    { "export_pdf_path", JsonHelper.Prop("string", "Output .PDF path.") }
+                    { "source_model_path", JsonHelper.Prop("string", null) },
+                    { "mode", JsonHelper.Prop("string", null, "workshop_sheet", new[] { "workshop_sheet", "assembly_guide", "sendcutsend_vendor", "machine_shop_vendor" }) },
+                    { "sheet_size", JsonHelper.Prop("string", null, "tabloid_11x17", new[] { "letter_8_5x11", "letter_portrait", "tabloid_11x17", "c_landscape", "d_landscape" }) },
+                    { "sheet_format_path", JsonHelper.Prop("string", null) },
+                    { "configuration", JsonHelper.Prop("string", null) },
+                    { "display_mode", JsonHelper.Prop("string", null, "shaded_with_edges", new[] { "shaded_with_edges", "shaded", "hlr", "hlg", "wireframe" }) },
+                    { "include_exploded_view", JsonHelper.Prop("boolean", null, true) },
+                    { "include_flat_pattern", JsonHelper.Prop("boolean", null, false) },
+                    { "sheets", JsonHelper.ArrayProp("object", "Sheets [{name, title, configuration, exploded, views, bom, notes, title_block}].") },
+                    { "bom", JsonHelper.Prop("object", "Sheet 1 BOM spec.") },
+                    { "only_balloon_components", JsonHelper.ArrayProp("string", null) },
+                    { "exclude_balloon_components", JsonHelper.ArrayProp("string", null) },
+                    { "title_block", JsonHelper.Prop("object", "Title-block fields {dwg_no, title, rev, material, finish, ...}.") },
+                    { "save_drw_path", JsonHelper.Prop("string", null) },
+                    { "export_pdf", JsonHelper.Prop("boolean", null, true) },
+                    { "export_pdf_path", JsonHelper.Prop("string", null) }
                 }),
                 Handler = args => HandleCreateDrawing(swMgr, args)
             });
@@ -133,31 +131,30 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_add_drawing_callouts_and_bom",
-                Description = "Add notes, BOM tables (with canonical sorting & view linking), selective balloons, title-block cleanup, or sheet format reload to a drawing and export PDF.",
-                // Internal notes: SetupSheet5 swDwgTemplateBsize -> swDwgTemplateCustom toggle, SetColumnType3 + SetColumnCustomProperty + MoveRow + SetKeepLinkedToBOM.
+                Description = "Add notes, canonical BOM tables, selective balloons, or title-block updates to a drawing and export PDF.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "sheet_name", JsonHelper.Prop("string", "Sheet name to activate.") },
-                    { "reload_sheet_format", JsonHelper.Prop("boolean", "Force-refresh template notes via sheet format reload.", false) },
-                    { "sheet_format_path", JsonHelper.Prop("string", "Explicit .slddrt sheet format path.") },
-                    { "shop_notes", JsonHelper.ArrayProp("string", "Text notes to place on sheet.") },
-                    { "note_specs", JsonHelper.ArrayProp("object", "Positioned notes [{text, x, y, units, font_height_mm, bold}].") },
-                    { "bom", JsonHelper.Prop("object", "BOM table spec {view_name, configuration, bom_type, anchor_type, position, table_template_path, columns, font_height_mm, row_height_mm, header_row_height_mm, max_height_mm, sort_canonical, link_all_views, link_views}.") },
-                    { "view_name", JsonHelper.Prop("string", "BOM anchor view name (when passing top-level BOM args).") },
-                    { "configuration", JsonHelper.Prop("string", "BOM model configuration (when passing top-level BOM args).") },
-                    { "bom_type", JsonHelper.Prop("string", "BOM type (when passing top-level BOM args).", "top_level_only", new[] { "top_level_only", "parts_only", "indented" }) },
-                    { "anchor_type", JsonHelper.Prop("string", "BOM anchor corner.", "top_right", new[] { "top_right", "top_left", "bottom_right", "bottom_left" }) },
-                    { "position", JsonHelper.ArrayProp("number", "BOM [x,y] placement.") },
-                    { "columns", JsonHelper.ArrayProp("object", "BOM column specs.") },
-                    { "max_height_mm", JsonHelper.Prop("number", "Max BOM height (mm) for auto-compaction.", 0.0) },
-                    { "sort_canonical", JsonHelper.Prop("boolean", "Sort BOM rows canonically.", true) },
-                    { "link_all_views", JsonHelper.Prop("boolean", "Link all drawing views to BOM.", true) },
-                    { "balloon_views", JsonHelper.ArrayProp("object", "Balloon specs [{view_name, only_balloon_components, exclude_balloon_components, layout, rail_offset_mm, min_spacing_mm, insert_magnetic_line}].") },
-                    { "title_block", JsonHelper.Prop("object", "Title-block fields {dwg_no, title, rev, material, finish, company, units_note, shop_note, ...}.") },
-                    { "insert_bend_table", JsonHelper.Prop("boolean", "Insert bend table on flat-pattern view.", false) },
-                    { "export_pdf", JsonHelper.Prop("boolean", "Export/update drawing .PDF.", true) },
-                    { "export_pdf_path", JsonHelper.Prop("string", "Output .PDF path.") },
-                    { "target_doc", JsonHelper.Prop("string", "Drawing title/path.") }
+                    { "sheet_name", JsonHelper.Prop("string", null) },
+                    { "reload_sheet_format", JsonHelper.Prop("boolean", null, false) },
+                    { "sheet_format_path", JsonHelper.Prop("string", null) },
+                    { "shop_notes", JsonHelper.ArrayProp("string", null) },
+                    { "note_specs", JsonHelper.ArrayProp("object", "Notes [{text, x, y, units, font_height_mm, bold}].") },
+                    { "bom", JsonHelper.Prop("object", "BOM spec {view_name, columns, sort_canonical, link_all_views, max_height_mm}.") },
+                    { "view_name", JsonHelper.Prop("string", null) },
+                    { "configuration", JsonHelper.Prop("string", null) },
+                    { "bom_type", JsonHelper.Prop("string", null, "top_level_only", new[] { "top_level_only", "parts_only", "indented" }) },
+                    { "anchor_type", JsonHelper.Prop("string", null, "top_right", new[] { "top_right", "top_left", "bottom_right", "bottom_left" }) },
+                    { "position", JsonHelper.ArrayProp("number", null) },
+                    { "columns", JsonHelper.ArrayProp("object", null) },
+                    { "max_height_mm", JsonHelper.Prop("number", null, 0.0) },
+                    { "sort_canonical", JsonHelper.Prop("boolean", null, true) },
+                    { "link_all_views", JsonHelper.Prop("boolean", null, true) },
+                    { "balloon_views", JsonHelper.ArrayProp("object", "Balloon specs [{view_name, only_balloon_components, layout}].") },
+                    { "title_block", JsonHelper.Prop("object", null) },
+                    { "insert_bend_table", JsonHelper.Prop("boolean", null, false) },
+                    { "export_pdf", JsonHelper.Prop("boolean", null, true) },
+                    { "export_pdf_path", JsonHelper.Prop("string", null) },
+                    { "target_doc", JsonHelper.Prop("string", null) }
                 }),
                 Handler = args => HandleAddDrawingCallouts(swMgr, args)
             });

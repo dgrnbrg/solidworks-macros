@@ -37,6 +37,14 @@ class TestPluginArtifactsAndCatalogs(unittest.TestCase):
 
         mcp_json = json.loads((PLUGIN_ROOT / "mcp_config.json").read_text(encoding="utf-8"))
         self.assertIn("solidworks-mcp", mcp_json["mcpServers"])
+        eager_cfg_tools = set(mcp_json["mcpServers"]["solidworks-mcp"].get("tools", {}).keys())
+        self.assertEqual(len(eager_cfg_tools), 13)
+        self.assertIn("sw_measure_clearance", eager_cfg_tools)
+        self.assertIn("sw_audit_assembly_mates", eager_cfg_tools)
+        self.assertIn("sw_apply_appearance", eager_cfg_tools)
+        install_ps1 = (REPO_ROOT / "scripts" / "Install-Plugin.ps1").read_text(encoding="utf-8")
+        self.assertIn('"sw_audit_assembly_mates"', install_ps1)
+        self.assertIn('"sw_measure_clearance"', install_ps1)
 
         rules_text = (PLUGIN_ROOT / "rules" / "AGENTS.md").read_text(encoding="utf-8")
         self.assertFalse(rules_text.lstrip().startswith("---"), "rules/AGENTS.md must not have YAML frontmatter")
@@ -1019,6 +1027,7 @@ class TestSolidWorksMcpStdioServer(unittest.TestCase):
             "p2m_preset",
             "rotate_delta_deg",
             "preserve_viewport",
+            "operations",
         ):
             self.assertIn(prop, app_tool["inputSchema"]["properties"])
         self.assertEqual(app_tool["inputSchema"]["properties"]["grain_direction"]["default"], "auto_long")
@@ -1757,22 +1766,47 @@ class TestSolidWorksMcpStdioServer(unittest.TestCase):
 
         fluent_code = """
 SwHelper.Select(swModel, "Front Plane", "PLANE");
+swModel.Select("Top Plane", "PLANE");
+swModel.SelectAt("EDGE", 0.01, 0.02, 0.0);
 SwHelper.SelectRayMm(swModel, 0, 0, 10, 0, 0, -1, 1);
 SwHelper.ClearSelection(swModel);
+swModel.ClearSel();
+var opened = swApp.OpenDocSilent(@"C:\\tmp\\part.SLDPRT");
+var sm = swModel.SketchManager;
+sm.CreateLine2D(0, 0, 0.01, 0);
+sm.CreatePolyline2D(new[] { 0.0, 0.0, 0.01, 0.0, 0.01, 0.01 });
+sm.CreatePolylineMm(new[] { 0.0, 0.0, 10.0, 0.0, 10.0, 10.0 });
+sm.CreatePolylineIn(new[] { 0.0, 0.0, 1.0, 0.0, 1.0, 1.0 });
 SwHelper.SketchOn(swModel, "Front Plane", sk => {
     sk.LineMm(0, 0, 10, 0);
+    sk.PolylineIn(new[] { 0.0, 0.0, 2.0, 0.0, 2.0, 1.0 }, closed: true);
     sk.RectCenterMm(0, 0, 20, 10);
+    sk.RectCenterIn(0, 0, 2.0, 1.0);
+    sk.RectCornerIn(0, 0, 2.0, 1.0);
     sk.CircleMm(0, 0, 5);
+    sk.CircleIn(0, 0, 0.5);
     sk.Dim(null, null, "linear", 10.0);
 });
 SwHelper.MakeOffsetPlaneMm(swModel, "Front Plane", 12.5);
 SwHelper.ExtrudeBossMm(swModel, "Sketch1", 10.0);
+swModel.ExtrudeBoss(0.010, midPlane: true);
 SwHelper.ExtrudeCutMm(swModel, "Sketch1", 5.0);
+swModel.ExtrudeCut(0.005, throughAll: true);
 SwHelper.FilletMm(swModel, new[] { "Edge1" }, 1.5);
 SwHelper.ChamferMm(swModel, new[] { "Edge1" }, 0.5);
 SwHelper.SetParamMm(swModel, "D1@Sketch1", 25.0);
+swModel.SetParamM("D1@Sketch1", 0.025);
+swModel.SetParamIn("D1@Sketch1", 1.0);
+_ = swModel.GetParamIn("D1@Sketch1");
+var comp = swAssy.AddComponent(@"C:\\tmp\\part.SLDPRT", 0.1, 0.2, 0.3);
+swAssy.AddMate((int)swMateType_e.swMateCOINCIDENT);
+swAssy.AddCoincidentMate("Front Plane@part-1@assy", "Front Plane");
+swAssy.AddDistanceMateMm(10.0, selA: "Top Plane@part-1@assy", selB: "Top Plane");
+swAssy.AddDistanceMateIn(0.75, selA: "Right Plane@part-1@assy", selB: "Right Plane");
+swAssy.AddConcentricMate("Axis1@part-1@assy", "Axis1");
 SwHelper.Rebuild(swModel);
-return "ok";
+SwHelper.RebuildAll(swModel, opened);
+return comp != null ? "comp" : "ok";
 """
         typo_code = """
 SwHelper.CreateCenterRect(swModel.SketchManager, 0, 0, 10, 10);
@@ -2139,6 +2173,58 @@ return new
         self.assertFalse(by_id[3]["result"]["isError"], by_id[3]["result"]["content"][0]["text"])
         helper_text = by_id[3]["result"]["content"][0]["text"]
         self.assertIn("SetComponentConfigurationAndDisplayState", helper_text)
+
+    def test_inspect_helpers_fast_supervisor_path_and_2kb_spill_guard(self) -> None:
+        if not MCP_EXE.exists():
+            raise unittest.SkipTest(f"MCP executable not built yet: {MCP_EXE}")
+
+        with tempfile.TemporaryDirectory() as lock_td:
+            t0 = time.monotonic()
+            resps = self._run_rpc_sequence([
+                {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}},
+                {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "sw_inspect_helpers", "arguments": {"domain": "DocUi"}}},
+                {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "sw_inspect_helpers", "arguments": {"domain": "Assembly"}}},
+                {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "sw_inspect_helpers", "arguments": {"domain": "Sketch", "include_summaries": True}}},
+                {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "sw_connect_status", "arguments": {"launch_if_closed": False}}},
+            ], extra_env={"SOLIDWORKS_MCP_LOCK_DIR": lock_td})
+            _ = time.monotonic() - t0
+            by_id = {r["id"]: r for r in resps if "id" in r}
+
+            # 1. Small unfiltered domain query (DocUi) returns compact signatures inline <= 2048 bytes (no spill needed)
+            self.assertFalse(by_id[2]["result"]["isError"])
+            docui_text = by_id[2]["result"]["content"][0]["text"]
+            self.assertLessEqual(len(docui_text.encode("utf-8")), 2048)
+            docui_payload = json.loads(docui_text)
+            self.assertIn("signatures", docui_payload)
+            self.assertTrue(any("OpenDocSilent" in s for s in docui_payload["signatures"]))
+            self.assertTrue(any("RebuildAll" in s for s in docui_payload["signatures"]))
+
+            # 2. Larger domain queries (>2 KB) spill cleanly via OutputSpillGuard instead of clipping at 8 KB
+            self.assertFalse(by_id[3]["result"]["isError"])
+            assy_text = by_id[3]["result"]["content"][0]["text"]
+            self.assertLessEqual(len(assy_text.encode("utf-8")), 2048)
+            assy_payload = json.loads(assy_text)
+            self.assertTrue(assy_payload.get("spilled"), f"Expected >2KB spill for Assembly domain, got: {assy_payload}")
+            full_assy = json.loads(Path(assy_payload["saved_full_output_path"]).read_text(encoding="utf-8"))
+            self.assertIn("signatures", full_assy)
+            self.assertTrue(any("AddDistanceMateIn" in s for s in full_assy["signatures"]))
+            self.assertTrue(any("AddComponent" in s for s in full_assy["signatures"]))
+
+            self.assertFalse(by_id[4]["result"]["isError"])
+            sk_text = by_id[4]["result"]["content"][0]["text"]
+            self.assertLessEqual(len(sk_text.encode("utf-8")), 2048)
+            sk_payload = json.loads(sk_text)
+            self.assertTrue(sk_payload.get("spilled"), f"Expected >2KB OutputSpillGuard spill for Sketch+summaries, got: {sk_payload}")
+            full_sk = json.loads(Path(sk_payload["saved_full_output_path"]).read_text(encoding="utf-8"))
+            self.assertIn("helpers", full_sk)
+            self.assertTrue(any("CreatePolylineIn" in h["signature"] and h.get("summary") for h in full_sk["helpers"]))
+
+            # 3. sw_inspect_helpers must NOT auto-claim the SOLIDWORKS session lock
+            st_payload = json.loads(by_id[5]["result"]["content"][0]["text"])
+            if st_payload.get("spilled") and st_payload.get("saved_full_output_path"):
+                st_payload = json.loads(Path(st_payload["saved_full_output_path"]).read_text(encoding="utf-8"))
+            self.assertFalse(st_payload["session_lock"]["is_locked"])
 
 
 if __name__ == "__main__":

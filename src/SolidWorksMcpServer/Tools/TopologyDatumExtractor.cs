@@ -18,9 +18,9 @@ namespace SolidWorksMcpServer.Tools
                 Description = "Return bounding box, bodies/components, mass props, and units.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "target_doc", JsonHelper.Prop("string", "Doc title/path.") },
+                    { "target_doc", JsonHelper.Prop("string", null) },
                     { "units", JsonHelper.Prop("string", "mm, in, or m.") },
-                    { "include_mass_properties", JsonHelper.Prop("boolean", "Compute mass props.") }
+                    { "include_mass_properties", JsonHelper.Prop("boolean", null) }
                 }),
                 Handler = args => HandleModelSummary(swMgr, args)
             });
@@ -80,15 +80,15 @@ namespace SolidWorksMcpServer.Tools
                 Description = "Check subset interference or min distance between entity_a and entity_b.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "target_doc", JsonHelper.Prop("string", "Doc title/path.") },
-                    { "entity_a", JsonHelper.Prop("string", "First entity selector.") },
-                    { "entity_b", JsonHelper.Prop("string", "Second entity selector.") },
+                    { "target_doc", JsonHelper.Prop("string", null) },
+                    { "entity_a", JsonHelper.Prop("string", null) },
+                    { "entity_b", JsonHelper.Prop("string", null) },
                     { "include_components", JsonHelper.ArrayProp("string", "2-40 component names/patterns.") },
-                    { "ignore_pairs", JsonHelper.ArrayProp("object", "Pairs [{component_a, component_b}] to ignore.") },
+                    { "ignore_pairs", JsonHelper.ArrayProp("object", "Pairs [{component_a, component_b}].") },
                     { "units", JsonHelper.Prop("string", "mm or in.") },
-                    { "exclude_expected_thread_engagements", JsonHelper.Prop("boolean", "Ignore thread overlaps.", false) },
-                    { "exclude_same_subassembly_pairs", JsonHelper.Prop("boolean", "Skip same-subassembly pairs.", true) },
-                    { "group_by_pair", JsonHelper.Prop("boolean", "Group by pair.", true) }
+                    { "exclude_expected_thread_engagements", JsonHelper.Prop("boolean", null, false) },
+                    { "exclude_same_subassembly_pairs", JsonHelper.Prop("boolean", null, true) },
+                    { "group_by_pair", JsonHelper.Prop("boolean", null, true) }
                 }),
                 Handler = args => HandleMeasureClearance(swMgr, args)
             });

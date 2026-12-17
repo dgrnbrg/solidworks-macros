@@ -68,47 +68,48 @@ namespace SolidWorksMcpServer.Tools
         {
             Dictionary<string, object> props = new Dictionary<string, object>
             {
-                { "target_doc", JsonHelper.Prop("string", "Doc title/path.") },
-                { "configuration", JsonHelper.Prop("string", "Part configuration to activate/create.") },
-                { "create_configuration_if_missing", JsonHelper.Prop("boolean", "Create configuration if missing.", true) },
-                { "link_display_states", JsonHelper.Prop("boolean", "Link display states to configurations.") },
-                { "display_state", JsonHelper.Prop("string", "Display state to activate/create.") },
-                { "clear_existing", JsonHelper.Prop("boolean", "Clear prior appearances on targets in display state.", true) },
-                { "target_mode", JsonHelper.Prop("string", "Target scope.", "selection", new[] { "selection", "bodies", "faces", "features", "folder", "all_untextured", "part" }) },
-                { "selection_scope", JsonHelper.Prop("string", "When faces are selected: ask, faces, or bodies.", "ask", new[] { "ask", "faces", "bodies" }) },
-                { "targets", JsonHelper.ArrayProp("string", "Body, feature, or folder names.") },
-                { "face_normal_filter", JsonHelper.Prop("string", "Face normal filter (+x,-x,±x,+y,-y,±y,+z,-z,±z).") },
-                { "texture_path", JsonHelper.Prop("string", "Image texture path.") },
-                { "texture_paths", JsonHelper.ArrayProp("string", "Pool of texture image paths.") },
-                { "board_columns", JsonHelper.Prop("integer", "Slice multi-board sheet into N vertical strips.") },
-                { "board_rows", JsonHelper.Prop("integer", "Slice multi-board sheet into N horizontal strips.") },
-                { "copy_to_project", JsonHelper.Prop("boolean", "Copy external image into <doc_dir>\\textures\\.", true) },
-                { "width_in", JsonHelper.Prop("number", "Texture width (in).") },
-                { "height_in", JsonHelper.Prop("number", "Texture height (in).") },
-                { "width_mm", JsonHelper.Prop("number", "Texture width (mm).") },
-                { "height_mm", JsonHelper.Prop("number", "Texture height (mm).") },
-                { "grain_direction", JsonHelper.Prop("string", "Wood grain alignment.", "auto_long", new[] { "auto_long", "horizontal", "vertical", "parquet", "angle" }) },
-                { "source_grain_axis", JsonHelper.Prop("string", "Grain axis in source image.", "vertical", new[] { "vertical", "horizontal", "none" }) },
-                { "rotation_deg", JsonHelper.Prop("number", "Explicit angle (deg) when grain_direction=angle.") },
-                { "rotate_delta_deg", JsonHelper.Prop("number", "Rotate existing appearance by +delta deg.") },
-                { "align_to_body_bbox", JsonHelper.Prop("boolean", "Anchor UV to target bbox to avoid seams.", true) },
-                { "vary_offsets", JsonHelper.Prop("boolean", "Vary X/Y offsets & slice picks without replacement.", true) },
-                { "x_offset_in", JsonHelper.Prop("number", "Explicit horizontal UV offset (in).") },
-                { "y_offset_in", JsonHelper.Prop("number", "Explicit vertical UV offset (in).") },
-                { "allow_tiling", JsonHelper.Prop("boolean", "Allow mid-part seams without seam_warnings.", false) },
-                { "seed", JsonHelper.Prop("integer", "Optional RNG seed for variation.") },
-                { "color_hex", JsonHelper.Prop("string", "Solid color hex (e.g. #C6E3E8).") },
-                { "sheen", JsonHelper.Prop("string", "Finish sheen.", "satin", new[] { "matte", "satin", "semi_gloss", "gloss", "metallic" }) },
-                { "p2m_preset", JsonHelper.Prop("string", "Built-in preset or relative .p2m path.") },
-                { "preserve_viewport", JsonHelper.Prop("boolean", "Preserve current camera view.", true) },
-                { "capture_current_view", JsonHelper.Prop("boolean", "Capture PNG of current viewport in-place.", false) }
+                { "target_doc", JsonHelper.Prop("string", null) },
+                { "configuration", JsonHelper.Prop("string", "Config to activate/create.") },
+                { "create_configuration_if_missing", JsonHelper.Prop("boolean", null, true) },
+                { "link_display_states", JsonHelper.Prop("boolean", null) },
+                { "display_state", JsonHelper.Prop("string", null) },
+                { "clear_existing", JsonHelper.Prop("boolean", null, true) },
+                { "target_mode", JsonHelper.Prop("string", null, "selection", new[] { "selection", "bodies", "faces", "features", "folder", "all_untextured", "part" }) },
+                { "selection_scope", JsonHelper.Prop("string", null, "ask", new[] { "ask", "faces", "bodies" }) },
+                { "targets", JsonHelper.ArrayProp("string", "Body/feature/folder names.") },
+                { "face_normal_filter", JsonHelper.Prop("string", "+x,-x,±x,+y,-y,±y,+z,-z,±z.") },
+                { "texture_path", JsonHelper.Prop("string", null) },
+                { "texture_paths", JsonHelper.ArrayProp("string", null) },
+                { "board_columns", JsonHelper.Prop("integer", "Vertical slice count.") },
+                { "board_rows", JsonHelper.Prop("integer", "Horizontal slice count.") },
+                { "copy_to_project", JsonHelper.Prop("boolean", null, true) },
+                { "width_in", JsonHelper.Prop("number", null) },
+                { "height_in", JsonHelper.Prop("number", null) },
+                { "width_mm", JsonHelper.Prop("number", null) },
+                { "height_mm", JsonHelper.Prop("number", null) },
+                { "grain_direction", JsonHelper.Prop("string", null, "auto_long", new[] { "auto_long", "horizontal", "vertical", "parquet", "angle" }) },
+                { "source_grain_axis", JsonHelper.Prop("string", null, "vertical", new[] { "vertical", "horizontal", "none" }) },
+                { "rotation_deg", JsonHelper.Prop("number", null) },
+                { "rotate_delta_deg", JsonHelper.Prop("number", "Rotate existing by +deg.") },
+                { "align_to_body_bbox", JsonHelper.Prop("boolean", null, true) },
+                { "vary_offsets", JsonHelper.Prop("boolean", null, true) },
+                { "x_offset_in", JsonHelper.Prop("number", null) },
+                { "y_offset_in", JsonHelper.Prop("number", null) },
+                { "allow_tiling", JsonHelper.Prop("boolean", null, false) },
+                { "seed", JsonHelper.Prop("integer", null) },
+                { "color_hex", JsonHelper.Prop("string", "Hex color (#RRGGBB).") },
+                { "sheen", JsonHelper.Prop("string", null, "satin", new[] { "matte", "satin", "semi_gloss", "gloss", "metallic" }) },
+                { "p2m_preset", JsonHelper.Prop("string", "Preset or .p2m path.") },
+                { "preserve_viewport", JsonHelper.Prop("boolean", null, true) },
+                { "capture_current_view", JsonHelper.Prop("boolean", null, false) },
+                { "operations", JsonHelper.ArrayProp("object", "Batch appearance specs.") }
             };
             PostEditPipeline.AddSchemaProperties(props, defaultReturnSummary: false);
 
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_apply_appearance",
-                Description = "Fast 1-call texture/color appearance on selected or named bodies/faces/features with config/linked display states, auto wood grain, BBox UV anchoring, and viewport preservation.",
+                Description = "Apply texture, color, sheen, or .p2m appearance to bodies/faces/features (or batch 'operations').",
                 InputSchema = JsonHelper.Schema(props),
                 Handler = args => HandleApplyAppearance(swMgr, args)
             });
@@ -186,17 +187,48 @@ namespace SolidWorksMcpServer.Tools
             catch { }
         }
 
-        private static McpToolResult HandleApplyAppearance(SwConnectionManager swMgr, Dictionary<string, object> args)
+        private static Dictionary<string, object> MergeAppearanceOpArgs(
+            Dictionary<string, object> rootArgs,
+            Dictionary<string, object> opArgs)
         {
-            IModelDoc2 doc = swMgr.RequireModel(JsonHelper.GetString(args, "target_doc"));
-            ISldWorks app = swMgr.GetApp(false);
+            Dictionary<string, object> merged = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+            if (rootArgs != null)
+            {
+                foreach (KeyValuePair<string, object> kv in rootArgs)
+                {
+                    if (string.Equals(kv.Key, "operations", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(kv.Key, "save_after", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(kv.Key, "capture_quad", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(kv.Key, "capture_current_view", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(kv.Key, "return_summary", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                    merged[kv.Key] = kv.Value;
+                }
+            }
+            if (opArgs != null)
+            {
+                foreach (KeyValuePair<string, object> kv in opArgs)
+                    merged[kv.Key] = kv.Value;
+            }
+            return merged;
+        }
 
-            bool preserveViewport = JsonHelper.GetBool(args, "preserve_viewport", true);
-            ViewportSnapshot vpSnap = preserveViewport ? CaptureViewport(doc) : null;
+        private static bool ExecuteSingleAppearanceOp(
+            ISldWorks app,
+            IModelDoc2 doc,
+            Dictionary<string, object> opArgs,
+            out Dictionary<string, object> opPayload,
+            out bool isError,
+            out bool isClarification)
+        {
+            isError = false;
+            isClarification = false;
 
-            List<string> explicitTargets = JsonHelper.GetStringList(args, "targets");
-            string faceNormalFilter = JsonHelper.GetString(args, "face_normal_filter");
-            string targetMode = (JsonHelper.GetString(args, "target_mode") ?? string.Empty).Trim().ToLowerInvariant();
+            List<string> explicitTargets = JsonHelper.GetStringList(opArgs, "targets");
+            string faceNormalFilter = JsonHelper.GetString(opArgs, "face_normal_filter");
+            string targetMode = (JsonHelper.GetString(opArgs, "target_mode") ?? string.Empty).Trim().ToLowerInvariant();
             if (string.IsNullOrEmpty(targetMode))
             {
                 if (!string.IsNullOrWhiteSpace(faceNormalFilter))
@@ -204,20 +236,24 @@ namespace SolidWorksMcpServer.Tools
                 else
                     targetMode = explicitTargets.Count > 0 ? "bodies" : "selection";
             }
-            string selectionScope = (JsonHelper.GetString(args, "selection_scope", "ask") ?? "ask").Trim().ToLowerInvariant();
+            string selectionScope = (JsonHelper.GetString(opArgs, "selection_scope", "ask") ?? "ask").Trim().ToLowerInvariant();
 
             // 1. If targetMode == "selection", check face vs. body clarification BEFORE mutating configurations
             if (targetMode == "selection")
             {
-                List<ResolvedTarget> preCheck = ResolveTargets(app, doc, targetMode, selectionScope, explicitTargets, faceNormalFilter, out Dictionary<string, object> preClarify);
+                ResolveTargets(app, doc, targetMode, selectionScope, explicitTargets, faceNormalFilter, out Dictionary<string, object> preClarify);
                 if (preClarify != null)
-                    return McpToolResult.JsonText(preClarify, isError: false);
+                {
+                    opPayload = preClarify;
+                    isClarification = true;
+                    return false;
+                }
             }
 
             // 2. Prepare configuration & linked Display State (if requested) before acquiring final body/face COM handles
             if (!PrepareConfigurationAndDisplayState(
                 doc,
-                args,
+                opArgs,
                 out string activeConfigName,
                 out string activeDisplayStateName,
                 out bool linkedDisplayStates,
@@ -225,34 +261,40 @@ namespace SolidWorksMcpServer.Tools
                 out bool displayStateCreated,
                 out string cfgError))
             {
-                return McpToolResult.JsonText(new Dictionary<string, object>
+                opPayload = new Dictionary<string, object>
                 {
                     { "applied", false },
                     { "error", cfgError }
-                }, isError: true);
+                };
+                isError = true;
+                return false;
             }
 
             // 3. Resolve targets in active configuration
             List<ResolvedTarget> targets = ResolveTargets(app, doc, targetMode, selectionScope, explicitTargets, faceNormalFilter, out Dictionary<string, object> clarificationPayload);
             if (clarificationPayload != null)
             {
-                return McpToolResult.JsonText(clarificationPayload, isError: false);
+                opPayload = clarificationPayload;
+                isClarification = true;
+                return false;
             }
 
             if (targets.Count == 0)
             {
-                return McpToolResult.JsonText(new Dictionary<string, object>
+                opPayload = new Dictionary<string, object>
                 {
                     { "applied", false },
                     { "error", "No matching targets resolved. Highlight faces/bodies in SOLIDWORKS or pass target_mode + targets." },
                     { "target_mode", targetMode },
                     { "configuration", activeConfigName },
                     { "display_state", activeDisplayStateName }
-                }, isError: true);
+                };
+                isError = true;
+                return false;
             }
 
             // 4. Check rotate_delta_deg mode (in-place rotation of existing appearance)
-            double? rotateDelta = JsonHelper.GetNullableDouble(args, "rotate_delta_deg");
+            double? rotateDelta = JsonHelper.GetNullableDouble(opArgs, "rotate_delta_deg");
             List<Dictionary<string, object>> appliedLog = new List<Dictionary<string, object>>();
             List<Dictionary<string, object>> seamWarnings = new List<Dictionary<string, object>>();
             int clearedCount = 0;
@@ -264,38 +306,40 @@ namespace SolidWorksMcpServer.Tools
             else
             {
                 // 5. Validate appearance source BEFORE clearing prior appearances
-                string colorHex = JsonHelper.GetString(args, "color_hex");
-                string sheen = (JsonHelper.GetString(args, "sheen", "satin") ?? "satin").Trim().ToLowerInvariant();
-                string p2mPreset = JsonHelper.GetString(args, "p2m_preset");
-                string singleTex = JsonHelper.GetString(args, "texture_path");
-                List<string> texPool = JsonHelper.GetStringList(args, "texture_paths");
+                string colorHex = JsonHelper.GetString(opArgs, "color_hex");
+                string sheen = (JsonHelper.GetString(opArgs, "sheen", "satin") ?? "satin").Trim().ToLowerInvariant();
+                string p2mPreset = JsonHelper.GetString(opArgs, "p2m_preset");
+                string singleTex = JsonHelper.GetString(opArgs, "texture_path");
+                List<string> texPool = JsonHelper.GetStringList(opArgs, "texture_paths");
                 if (!string.IsNullOrWhiteSpace(singleTex) && texPool.Count == 0)
                     texPool.Add(singleTex);
 
                 if (texPool.Count == 0 && string.IsNullOrWhiteSpace(colorHex) && string.IsNullOrWhiteSpace(p2mPreset))
                 {
-                    return McpToolResult.JsonText(new Dictionary<string, object>
+                    opPayload = new Dictionary<string, object>
                     {
                         { "applied", false },
                         { "error", "Provide texture_path/texture_paths, color_hex, p2m_preset, or rotate_delta_deg." }
-                    }, isError: true);
+                    };
+                    isError = true;
+                    return false;
                 }
 
-                if (JsonHelper.GetBool(args, "clear_existing", true))
+                if (JsonHelper.GetBool(opArgs, "clear_existing", true))
                 {
                     clearedCount = ClearTargetAppearancesInDisplayState(app, doc, targets, activeDisplayStateName);
                 }
 
-                bool copyToProject = JsonHelper.GetBool(args, "copy_to_project", true);
-                int boardCols = JsonHelper.GetInt(args, "board_columns", 0);
-                int boardRows = JsonHelper.GetInt(args, "board_rows", 0);
+                bool copyToProject = JsonHelper.GetBool(opArgs, "copy_to_project", true);
+                int boardCols = JsonHelper.GetInt(opArgs, "board_columns", 0);
+                int boardRows = JsonHelper.GetInt(opArgs, "board_rows", 0);
 
                 if (texPool.Count > 0)
                 {
                     ApplyImageTextures(
                         app,
                         doc,
-                        args,
+                        opArgs,
                         targets,
                         texPool,
                         copyToProject,
@@ -318,18 +362,7 @@ namespace SolidWorksMcpServer.Tools
                 }
             }
 
-            try { doc.Extension.UpdateRenderMaterialsInSceneGraph(true); } catch { }
-            doc.ClearSelection2(true);
-            doc.GraphicsRedraw2();
-
-            // Optional in-place current-view screenshot (never moves the camera!)
-            byte[] currentViewPng = null;
-            if (JsonHelper.GetBool(args, "capture_current_view", false))
-            {
-                currentViewPng = CaptureCurrentViewPng(doc);
-            }
-
-            Dictionary<string, object> payload = new Dictionary<string, object>
+            opPayload = new Dictionary<string, object>
             {
                 { "applied", true },
                 { "document", doc.GetTitle() },
@@ -345,6 +378,81 @@ namespace SolidWorksMcpServer.Tools
                 { "seam_warnings", seamWarnings },
                 { "has_seam_warnings", seamWarnings.Count > 0 }
             };
+            return true;
+        }
+
+        private static McpToolResult HandleApplyAppearance(SwConnectionManager swMgr, Dictionary<string, object> args)
+        {
+            IModelDoc2 doc = swMgr.RequireModel(JsonHelper.GetString(args, "target_doc"));
+            ISldWorks app = swMgr.GetApp(false);
+
+            bool preserveViewport = JsonHelper.GetBool(args, "preserve_viewport", true);
+            ViewportSnapshot vpSnap = preserveViewport ? CaptureViewport(doc) : null;
+
+            List<object> ops = JsonHelper.GetList(args, "operations");
+            Dictionary<string, object> payload;
+
+            if (ops.Count > 0)
+            {
+                List<Dictionary<string, object>> opResults = new List<Dictionary<string, object>>();
+                List<Dictionary<string, object>> allSeamWarnings = new List<Dictionary<string, object>>();
+                int totalApplied = 0;
+                int totalCleared = 0;
+
+                for (int i = 0; i < ops.Count; i++)
+                {
+                    Dictionary<string, object> rawOp = ops[i] as Dictionary<string, object>
+                        ?? JsonHelper.DeserializeDict(JsonHelper.Serialize(ops[i]));
+                    if (rawOp == null) continue;
+
+                    Dictionary<string, object> mergedOp = MergeAppearanceOpArgs(args, rawOp);
+                    if (!ExecuteSingleAppearanceOp(app, doc, mergedOp, out Dictionary<string, object> opPayload, out bool opErr, out bool opClarify))
+                    {
+                        opPayload["operation_index"] = i;
+                        if (preserveViewport && vpSnap != null)
+                            RestoreViewport(app, doc, vpSnap);
+                        return McpToolResult.JsonText(opPayload, isError: opErr && !opClarify);
+                    }
+
+                    totalApplied += JsonHelper.GetInt(opPayload, "applied_count", 0);
+                    totalCleared += JsonHelper.GetInt(opPayload, "cleared_prior_materials", 0);
+                    if (opPayload.TryGetValue("seam_warnings", out object swObj) && swObj is List<Dictionary<string, object>> swList)
+                        allSeamWarnings.AddRange(swList);
+                    opResults.Add(opPayload);
+                }
+
+                payload = new Dictionary<string, object>
+                {
+                    { "applied", true },
+                    { "document", doc.GetTitle() },
+                    { "batch_count", opResults.Count },
+                    { "applied_count", totalApplied },
+                    { "cleared_prior_materials", totalCleared },
+                    { "operations", opResults },
+                    { "seam_warnings", allSeamWarnings },
+                    { "has_seam_warnings", allSeamWarnings.Count > 0 }
+                };
+            }
+            else
+            {
+                if (!ExecuteSingleAppearanceOp(app, doc, args, out payload, out bool isErr, out bool isClarify))
+                {
+                    if (preserveViewport && vpSnap != null && !isClarify)
+                        RestoreViewport(app, doc, vpSnap);
+                    return McpToolResult.JsonText(payload, isError: isErr && !isClarify);
+                }
+            }
+
+            try { doc.Extension.UpdateRenderMaterialsInSceneGraph(true); } catch { }
+            doc.ClearSelection2(true);
+            doc.GraphicsRedraw2();
+
+            // Optional in-place current-view screenshot (never moves the camera!)
+            byte[] currentViewPng = null;
+            if (JsonHelper.GetBool(args, "capture_current_view", false))
+            {
+                currentViewPng = CaptureCurrentViewPng(doc);
+            }
 
             McpToolResult result = PostEditPipeline.Apply(swMgr, doc, args, payload, defaultReturnSummary: false, isError: false);
             if (currentViewPng != null && currentViewPng.Length > 0)

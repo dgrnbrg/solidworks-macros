@@ -15,20 +15,20 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_connect_status",
-                Description = "Check SOLIDWORKS status/open docs, launch/restart via 3DEXPERIENCE, or manage session lock.",
+                Description = "Check SOLIDWORKS status/docs, launch/restart via 3DEXPERIENCE, or manage session lock.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "lock_action", JsonHelper.Prop("string", "Lock action.", "status", new[] { "status", "claim", "release", "heartbeat", "force_claim", "force_unlock" }) },
-                    { "agent_id", JsonHelper.Prop("string", "Agent ID.") },
-                    { "task", JsonHelper.Prop("string", "Task summary.") },
-                    { "lease_ttl_seconds", JsonHelper.Prop("integer", "Lock TTL (s).", 900) },
-                    { "abort_running_worker", JsonHelper.Prop("boolean", "Kill active worker on force.", true) },
-                    { "launch_if_closed", JsonHelper.Prop("boolean", "Launch via 3DEXPERIENCE if closed.", false) },
+                    { "lock_action", JsonHelper.Prop("string", null, "status", new[] { "status", "claim", "release", "heartbeat", "force_claim", "force_unlock" }) },
+                    { "agent_id", JsonHelper.Prop("string", null) },
+                    { "task", JsonHelper.Prop("string", null) },
+                    { "lease_ttl_seconds", JsonHelper.Prop("integer", null, 900) },
+                    { "abort_running_worker", JsonHelper.Prop("boolean", "Kill worker on force.", true) },
+                    { "launch_if_closed", JsonHelper.Prop("boolean", "Launch via 3DEXPERIENCE.", false) },
                     { "restart_if_running", JsonHelper.Prop("boolean", "Restart via 3DEXPERIENCE.", false) },
-                    { "force_restart", JsonHelper.Prop("boolean", "Ignore unsaved changes.", false) },
-                    { "wait_timeout_seconds", JsonHelper.Prop("integer", "COM wait timeout (s).", 90) },
-                    { "minimize_cef_ui", JsonHelper.Prop("boolean", "Unpin Task Pane & unload AURA.", false) },
-                    { "include_all_loaded_docs", JsonHelper.Prop("boolean", "Include hidden docs.", false) }
+                    { "force_restart", JsonHelper.Prop("boolean", null, false) },
+                    { "wait_timeout_seconds", JsonHelper.Prop("integer", null, 90) },
+                    { "minimize_cef_ui", JsonHelper.Prop("boolean", "Unpin Task Pane/AURA.", false) },
+                    { "include_all_loaded_docs", JsonHelper.Prop("boolean", null, false) }
                 }),
                 Handler = args => HandleConnectStatus(swMgr, args)
             });
@@ -39,7 +39,7 @@ namespace SolidWorksMcpServer.Tools
                 Description = "Open SOLIDWORKS file or import neutral CAD (STEP/IGES/X_T).",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "file_path", JsonHelper.Prop("string", "Absolute CAD path.") },
+                    { "file_path", JsonHelper.Prop("string", null) },
                     { "unit_override", JsonHelper.Prop("string", "MMGS or IPS.") }
                 }, "file_path"),
                 Handler = args => HandleOpenOrImport(swMgr, args)
@@ -51,10 +51,10 @@ namespace SolidWorksMcpServer.Tools
                 Description = "Create new part/assembly/drawing with domain units (MMGS or IPS).",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "doc_type", JsonHelper.Prop("string", "Document type.", "part", new[] { "part", "assembly", "drawing" }) },
-                    { "domain", JsonHelper.Prop("string", "Shop domain.", "3d_printing", new[] { "3d_printing", "gridfinity", "electronics_kicad", "woodworking", "cnc_furniture_and_jigs", "residential_electrical", "sheet_metal_sendcutsend" }) },
-                    { "save_path", JsonHelper.Prop("string", "Save path.") },
-                    { "template_path", JsonHelper.Prop("string", "Custom template path.") }
+                    { "doc_type", JsonHelper.Prop("string", null, "part", new[] { "part", "assembly", "drawing" }) },
+                    { "domain", JsonHelper.Prop("string", null, "3d_printing", new[] { "3d_printing", "gridfinity", "electronics_kicad", "woodworking", "cnc_furniture_and_jigs", "residential_electrical", "sheet_metal_sendcutsend" }) },
+                    { "save_path", JsonHelper.Prop("string", null) },
+                    { "template_path", JsonHelper.Prop("string", null) }
                 }),
                 Handler = args => HandleCreateDocument(swMgr, args)
             });
@@ -65,13 +65,13 @@ namespace SolidWorksMcpServer.Tools
                 Description = "Save document(s) and auto-export .PDF for drawings.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") },
-                    { "target_docs", JsonHelper.ArrayProp("string", "Batch doc titles/paths.") },
-                    { "save_path", JsonHelper.Prop("string", "SaveAs path.") },
-                    { "save_all_components", JsonHelper.Prop("boolean", "Save dirty sub-components.", false) },
-                    { "check_mate_health", JsonHelper.Prop("boolean", "Attach mate_health.", true) },
-                    { "export_pdf", JsonHelper.Prop("boolean", "Auto-export drawing PDF.", true) },
-                    { "export_pdf_path", JsonHelper.Prop("string", "Custom PDF path.") }
+                    { "target_doc", JsonHelper.Prop("string", null) },
+                    { "target_docs", JsonHelper.ArrayProp("string", null) },
+                    { "save_path", JsonHelper.Prop("string", null) },
+                    { "save_all_components", JsonHelper.Prop("boolean", null, false) },
+                    { "check_mate_health", JsonHelper.Prop("boolean", null, true) },
+                    { "export_pdf", JsonHelper.Prop("boolean", null, true) },
+                    { "export_pdf_path", JsonHelper.Prop("string", null) }
                 }),
                 Handler = args => HandleSaveDocument(swMgr, args)
             });

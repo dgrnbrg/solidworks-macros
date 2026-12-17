@@ -32,14 +32,14 @@ namespace SolidWorksMcpServer.Tools
                 Description = "Capture multi-view PNG (or all .SLDDRW sheets).",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "target_doc", JsonHelper.Prop("string", "Doc title/path.") },
-                    { "views", JsonHelper.ArrayProp("string", "View names.") },
-                    { "include_all_standard_views", JsonHelper.Prop("boolean", "Include 7 standard views.", true) },
-                    { "sheets", JsonHelper.ArrayProp("string", "Sheet names/indices.") },
-                    { "highlight_tokens", JsonHelper.ArrayProp("string", "Tokens to highlight.") },
-                    { "panel_width_px", JsonHelper.Prop("integer", "Panel width.", 640) },
-                    { "panel_height_px", JsonHelper.Prop("integer", "Panel height.", 480) },
-                    { "save_png_path", JsonHelper.Prop("string", "Output PNG path.") }
+                    { "target_doc", JsonHelper.Prop("string", null) },
+                    { "views", JsonHelper.ArrayProp("string", null) },
+                    { "include_all_standard_views", JsonHelper.Prop("boolean", null, true) },
+                    { "sheets", JsonHelper.ArrayProp("string", null) },
+                    { "highlight_tokens", JsonHelper.ArrayProp("string", null) },
+                    { "panel_width_px", JsonHelper.Prop("integer", null, 640) },
+                    { "panel_height_px", JsonHelper.Prop("integer", null, 480) },
+                    { "save_png_path", JsonHelper.Prop("string", null) }
                 }),
                 Handler = args => HandleCaptureQuad(swMgr, args)
             });

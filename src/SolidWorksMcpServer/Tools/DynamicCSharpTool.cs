@@ -36,21 +36,21 @@ namespace SolidWorksMcpServer.Tools
             Dictionary<string, object> props = new Dictionary<string, object>
             {
                 { "code_body", JsonHelper.Prop("string", "C# body (globals: swApp, swModel, swPart, swAssy, swDraw, log; see sw_inspect_helpers).") },
-                { "undo_name", JsonHelper.Prop("string", "Undo label.", "MCP Dynamic C#") },
-                { "rollback_on_error", JsonHelper.Prop("boolean", "Undo on error.", true) },
-                { "use_undo_transaction", JsonHelper.Prop("boolean", "Undo scope.", true) },
-                { "suppress_ui", JsonHelper.Prop("boolean", "Suppress UI & auto-rebuild.", true) },
-                { "additional_usings", JsonHelper.ArrayProp("string", "Extra usings.") },
-                { "compile_only", JsonHelper.Prop("boolean", "Compile only.", false) },
-                { "allow_disconnected", JsonHelper.Prop("boolean", "Run if SW closed.", false) },
-                { "target_doc", JsonHelper.Prop("string", "Doc title/path.") }
+                { "undo_name", JsonHelper.Prop("string", null, "MCP Dynamic C#") },
+                { "rollback_on_error", JsonHelper.Prop("boolean", null, true) },
+                { "use_undo_transaction", JsonHelper.Prop("boolean", null, true) },
+                { "suppress_ui", JsonHelper.Prop("boolean", null, true) },
+                { "additional_usings", JsonHelper.ArrayProp("string", null) },
+                { "compile_only", JsonHelper.Prop("boolean", null, false) },
+                { "allow_disconnected", JsonHelper.Prop("boolean", null, false) },
+                { "target_doc", JsonHelper.Prop("string", null) }
             };
             PostEditPipeline.AddSchemaProperties(props, defaultReturnSummary: false);
 
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_execute_csharp",
-                Description = "Compile & run C# against SOLIDWORKS COM + SwHelper (auto UI suppress & rebuild).",
+                Description = "Compile & run C# against SOLIDWORKS COM and SwHelper; auto-suppresses UI and rebuilds.",
                 InputSchema = JsonHelper.Schema(props, "code_body"),
                 Handler = args => HandleExecuteCSharp(swMgr, args)
             });

@@ -200,6 +200,21 @@ namespace SolidWorksMcpServer.Protocol
                         return MakeError(id, -32602, "Unknown tool: " + toolName);
                     }
 
+                    // Pure in-memory reflection helper lookup requires zero SOLIDWORKS COM or session lock.
+                    if (string.Equals(toolName, "sw_inspect_helpers", StringComparison.OrdinalIgnoreCase))
+                    {
+                        McpToolResult fastRes;
+                        try
+                        {
+                            fastRes = def.Handler(args);
+                        }
+                        catch (Exception ex)
+                        {
+                            fastRes = McpToolResult.Error("Tool execution exception: " + ex.Message, ex.ToString());
+                        }
+                        return MakeToolCallResultJson(id, fastRes, toolName);
+                    }
+
                     if (!SolidWorksMcpServer.Core.SwSessionLockManager.TryEnterToolCall(
                         toolName,
                         args,

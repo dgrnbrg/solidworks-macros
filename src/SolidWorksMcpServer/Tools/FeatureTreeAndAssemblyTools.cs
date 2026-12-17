@@ -61,32 +61,32 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_manage_assembly_components",
-                Description = "Manage assembly components, BOM/properties, poses, mates, and batched/spacer-swap operations in one rebuild.",
+                Description = "Manage assembly components, BOM/properties, poses, and mates in one rebuild.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "action", JsonHelper.Prop("string", "Operation.", "transform", new[] { "insert", "replace", "delete", "delete_mates", "transform", "mate", "fix", "float", "move_to_folder", "set_configuration", "configure_bom_and_properties", "batch", "pose_and_mate_batch", "swap_fastener_and_insert_spacer" }) },
-                    { "component_names", JsonHelper.ArrayProp("string", "Target component names/paths ('@top:' or '/' for top-level).") },
-                    { "referenced_configuration", JsonHelper.Prop("string", "Component ReferencedConfiguration to apply.") },
-                    { "referenced_display_state", JsonHelper.Prop("string", "Component ReferencedDisplayState2 (defaults to config's linked display state).") },
-                    { "exclude_from_bom", JsonHelper.Prop("boolean", "Set ExcludeFromBOM flag.") },
-                    { "exclude_from_bom_components", JsonHelper.ArrayProp("string", "Components to mark ExcludeFromBOM=true.") },
-                    { "include_in_bom_components", JsonHelper.ArrayProp("string", "Components to mark ExcludeFromBOM=false.") },
-                    { "component_properties", JsonHelper.ArrayProp("object", "Batch props/BOM/config: [{component_name, component_names, referenced_configuration, referenced_display_state, part_path, exclude_from_bom, configuration_specific, save_part, properties:{...}}].") },
-                    { "mate_names", JsonHelper.ArrayProp("string", "Mate names for delete_mates.") },
-                    { "mate_type_filter", JsonHelper.Prop("string", "Mate type filter for delete_mates.") },
-                    { "top_level_only", JsonHelper.Prop("boolean", "Match top-level entities for delete_mates.", true) },
-                    { "operations", JsonHelper.ArrayProp("object", "Sub-operations [{action, ...}] for action='batch'.") },
-                    { "pose_and_mate_items", JsonHelper.ArrayProp("object", "Items for pose_and_mate_batch: [{component_name, referenced_configuration, referenced_display_state, release_mates, mate_type_filter, unfix, position, ex, ey, ez, axis, local_axis, mate_to_principal_planes, target_ref_component, mate_specs, fix, exclude_from_bom}].") },
-                    { "swap_spec", JsonHelper.Prop("object", "Spec for swap_fastener_and_insert_spacer: {delete_components, release_coincident_components, spacer_part_path, spacer_placements, spacer_mate_specs, spacer_folder_name, remate_specs, new_fastener_part_path, ensure_fastener_axis, new_fastener_placements, new_fastener_mate_specs, hardware_folder_name}.") },
-                    { "part_path", JsonHelper.Prop("string", ".SLDPRT path for insert/replace.") },
-                    { "placements", JsonHelper.ArrayProp("object", "Poses/configs: [{component_name, referenced_configuration, referenced_display_state, position:[x,y,z], axis:[ax,ay,az], local_axis, ex, ey, ez, local_bearing_offset_mm, clock_angle_deg}].") },
-                    { "mate_specs", JsonHelper.ArrayProp("object", "Mates: [{entity_a, entity_b, entity_a_spec, entity_b_spec, component_name, target_ref_component, mate_type, alignment, flip, distance, angle_deg, lock_rotation}].") },
-                    { "folder_name", JsonHelper.Prop("string", "FeatureManager folder name.", "McMaster Hardware") },
-                    { "ensure_fastener_axis", JsonHelper.Prop("boolean", "Ensure Fastener_Axis on part_path.", false) },
-                    { "replace_all_instances", JsonHelper.Prop("boolean", "Replace all instances.", false) },
-                    { "check_mate_health", JsonHelper.Prop("boolean", "Include mate_health summary.", true) },
-                    { "units", JsonHelper.Prop("string", "Units: mm or in.") },
-                    { "target_doc", JsonHelper.Prop("string", "Assembly title/path.") }
+                    { "action", JsonHelper.Prop("string", null, "transform", new[] { "insert", "replace", "delete", "delete_mates", "transform", "mate", "fix", "float", "move_to_folder", "set_configuration", "configure_bom_and_properties", "batch", "pose_and_mate_batch", "swap_fastener_and_insert_spacer" }) },
+                    { "component_names", JsonHelper.ArrayProp("string", "Component names/paths ('@top:' for top-level).") },
+                    { "referenced_configuration", JsonHelper.Prop("string", null) },
+                    { "referenced_display_state", JsonHelper.Prop("string", null) },
+                    { "exclude_from_bom", JsonHelper.Prop("boolean", null) },
+                    { "exclude_from_bom_components", JsonHelper.ArrayProp("string", null) },
+                    { "include_in_bom_components", JsonHelper.ArrayProp("string", null) },
+                    { "component_properties", JsonHelper.ArrayProp("object", "Batch [{component_name, referenced_configuration, exclude_from_bom, properties:{...}}].") },
+                    { "mate_names", JsonHelper.ArrayProp("string", null) },
+                    { "mate_type_filter", JsonHelper.Prop("string", null) },
+                    { "top_level_only", JsonHelper.Prop("boolean", null, true) },
+                    { "operations", JsonHelper.ArrayProp("object", "Batch [{action, ...}] ops.") },
+                    { "pose_and_mate_items", JsonHelper.ArrayProp("object", "Batch [{component_name, position, axis, mate_to_principal_planes, mate_specs, ...}].") },
+                    { "swap_spec", JsonHelper.Prop("object", "Fastener/spacer swap spec.") },
+                    { "part_path", JsonHelper.Prop("string", null) },
+                    { "placements", JsonHelper.ArrayProp("object", "Poses/configs [{component_name, referenced_configuration, position:[x,y,z], axis:[ax,ay,az]}].") },
+                    { "mate_specs", JsonHelper.ArrayProp("object", "Mates [{entity_a, entity_b, entity_a_spec, entity_b_spec, mate_type, alignment, flip, distance, angle_deg}].") },
+                    { "folder_name", JsonHelper.Prop("string", null, "McMaster Hardware") },
+                    { "ensure_fastener_axis", JsonHelper.Prop("boolean", null, false) },
+                    { "replace_all_instances", JsonHelper.Prop("boolean", null, false) },
+                    { "check_mate_health", JsonHelper.Prop("boolean", null, true) },
+                    { "units", JsonHelper.Prop("string", "mm or in.") },
+                    { "target_doc", JsonHelper.Prop("string", null) }
                 }, "action"),
                 Handler = args => HandleManageAssemblyComponents(swMgr, args)
             });
@@ -94,14 +94,14 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_audit_assembly_mates",
-                Description = "Audit assembly/subassembly mate health for red/yellow mates, dangling entities, and rebuild errors.",
+                Description = "Audit assembly/subassembly mate health for red/yellow mates and rebuild errors.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "include_subassemblies", JsonHelper.Prop("boolean", "Audit loaded subassemblies.", true) },
-                    { "include_feature_errors", JsonHelper.Prop("boolean", "Include non-mate feature/sketch errors.", true) },
-                    { "include_suppressed", JsonHelper.Prop("boolean", "Include suppressed mates with errors.", false) },
-                    { "rebuild_first", JsonHelper.Prop("boolean", "Rebuild before auditing.", false) },
-                    { "target_doc", JsonHelper.Prop("string", "Assembly title/path.") }
+                    { "include_subassemblies", JsonHelper.Prop("boolean", null, true) },
+                    { "include_feature_errors", JsonHelper.Prop("boolean", null, true) },
+                    { "include_suppressed", JsonHelper.Prop("boolean", null, false) },
+                    { "rebuild_first", JsonHelper.Prop("boolean", null, false) },
+                    { "target_doc", JsonHelper.Prop("string", null) }
                 }),
                 Handler = args => HandleAuditAssemblyMates(swMgr, args)
             });

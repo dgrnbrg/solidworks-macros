@@ -327,6 +327,110 @@ namespace SolidWorksMcpServer.Tools
             return ok ? (sel + extraSketchesDeleted) : extraSketchesDeleted;
         }
 
+        /// <summary>Draws a 2D sketch line from (x1M, y1M) to (x2M, y2M) in meters with AddToDB = true.</summary>
+        public static ISketchSegment CreateLine2D(
+            this ISketchManager sm,
+            double x1M,
+            double y1M,
+            double x2M,
+            double y2M,
+            bool construction = false)
+        {
+            if (sm == null) return null;
+            bool prevDb = false;
+            try { prevDb = sm.AddToDB; } catch { }
+            try
+            {
+                if (!prevDb)
+                {
+                    try { sm.AddToDB = true; } catch { }
+                }
+                ISketchSegment seg = sm.CreateLine(x1M, y1M, 0.0, x2M, y2M, 0.0);
+                if (seg != null && construction) seg.ConstructionGeometry = true;
+                return seg;
+            }
+            finally
+            {
+                if (!prevDb)
+                {
+                    try { sm.AddToDB = false; } catch { }
+                }
+            }
+        }
+
+        /// <summary>Draws a 2D polyline from flat [x0, y0, x1, y1, ...] coordinates in meters with AddToDB = true.</summary>
+        public static List<ISketchSegment> CreatePolyline2D(
+            this ISketchManager sm,
+            double[] xyPairsM,
+            bool closed = true,
+            bool construction = false)
+        {
+            List<ISketchSegment> segs = new List<ISketchSegment>();
+            if (sm == null || xyPairsM == null || xyPairsM.Length < 4) return segs;
+            int count = xyPairsM.Length / 2;
+            bool prevDb = false;
+            try { prevDb = sm.AddToDB; } catch { }
+            try
+            {
+                if (!prevDb)
+                {
+                    try { sm.AddToDB = true; } catch { }
+                }
+                for (int i = 0; i < count - 1; i++)
+                {
+                    ISketchSegment s = sm.CreateLine(xyPairsM[i * 2], xyPairsM[i * 2 + 1], 0.0, xyPairsM[(i + 1) * 2], xyPairsM[(i + 1) * 2 + 1], 0.0);
+                    if (s != null)
+                    {
+                        if (construction) s.ConstructionGeometry = true;
+                        segs.Add(s);
+                    }
+                }
+                if (closed && count >= 3)
+                {
+                    ISketchSegment sClose = sm.CreateLine(xyPairsM[(count - 1) * 2], xyPairsM[(count - 1) * 2 + 1], 0.0, xyPairsM[0], xyPairsM[1], 0.0);
+                    if (sClose != null)
+                    {
+                        if (construction) sClose.ConstructionGeometry = true;
+                        segs.Add(sClose);
+                    }
+                }
+                return segs;
+            }
+            finally
+            {
+                if (!prevDb)
+                {
+                    try { sm.AddToDB = false; } catch { }
+                }
+            }
+        }
+
+        /// <summary>Draws a 2D polyline from flat [x0, y0, x1, y1, ...] coordinates in millimeters.</summary>
+        public static List<ISketchSegment> CreatePolylineMm(
+            this ISketchManager sm,
+            double[] xyPairsMm,
+            bool closed = true,
+            bool construction = false)
+        {
+            if (xyPairsMm == null) return new List<ISketchSegment>();
+            double[] scaled = new double[xyPairsMm.Length];
+            for (int i = 0; i < xyPairsMm.Length; i++) scaled[i] = xyPairsMm[i] * 0.001;
+            return CreatePolyline2D(sm, scaled, closed, construction);
+        }
+
+        /// <summary>Draws a 2D polyline from flat [x0, y0, x1, y1, ...] coordinates in inches.</summary>
+        public static List<ISketchSegment> CreatePolylineIn(
+            this ISketchManager sm,
+            double[] xyPairsIn,
+            bool closed = true,
+            bool construction = false)
+        {
+            if (xyPairsIn == null) return new List<ISketchSegment>();
+            double[] scaled = new double[xyPairsIn.Length];
+            for (int i = 0; i < xyPairsIn.Length; i++) scaled[i] = xyPairsIn[i] * 0.0254;
+            return CreatePolyline2D(sm, scaled, closed, construction);
+        }
+
         /// <summary>
         /// Draws a closed 4-line corner rectangle directly via ISketchManager.CreateLine with AddToDB = true,
         /// bypassing SOLIDWORKS's interactive UI CreateCornerRectangle macro (which clears active selection,
@@ -946,6 +1050,67 @@ namespace SolidWorksMcpServer.Tools
             }
 
             throw new InvalidOperationException("Could not find or open SOLIDWORKS document matching: " + docName);
+        }
+
+        /// <summary>Silently opens a SOLIDWORKS document (.SLDPRT/.SLDASM/.SLDDRW or neutral CAD) without modal prompts, reusing any already-loaded instance.</summary>
+        public static IModelDoc2 OpenDocSilent(
+            this ISldWorks swApp,
+            string filePath,
+            bool readOnly = false,
+            bool activate = false,
+            string configuration = "")
+        {
+            ISldWorks app = swApp ?? _ctxApp ?? ResolveActiveApp();
+            if (app == null)
+                throw new InvalidOperationException("No active ISldWorks session is bound to SwHelper.OpenDocSilent.");
+            if (string.IsNullOrWhiteSpace(filePath))
+                throw new ArgumentNullException("filePath");
+
+            string fullPath = Path.GetFullPath(filePath.Trim());
+            object[] docs = app.GetDocuments() as object[];
+            if (docs != null)
+            {
+                foreach (object dObj in docs)
+                {
+                    if (dObj is IModelDoc2 existing && SwConnectionManager.MatchesDocumentIdentifier(existing, fullPath))
+                    {
+                        if (activate)
+                            SwConnectionManager.ActivateDocumentSafe(app, existing);
+                        return existing;
+                    }
+                }
+            }
+
+            string ext = (Path.GetExtension(fullPath) ?? string.Empty).ToLowerInvariant();
+            int docType;
+            if (ext == ".sldprt") docType = (int)swDocumentTypes_e.swDocPART;
+            else if (ext == ".sldasm") docType = (int)swDocumentTypes_e.swDocASSEMBLY;
+            else if (ext == ".slddrw") docType = (int)swDocumentTypes_e.swDocDRAWING;
+            else
+            {
+                SwConnectionManager mgr = new SwConnectionManager();
+                IModelDoc2 imported = mgr.OpenOrImport(app, fullPath, out _);
+                if (activate && imported != null)
+                    SwConnectionManager.ActivateDocumentSafe(app, imported);
+                return imported;
+            }
+
+            int opts = (int)swOpenDocOptions_e.swOpenDocOptions_Silent;
+            if (readOnly)
+                opts |= (int)swOpenDocOptions_e.swOpenDocOptions_ReadOnly;
+
+            int errs = 0, warns = 0;
+            IModelDoc2 opened = app.OpenDoc6(fullPath, docType, opts, configuration ?? string.Empty, ref errs, ref warns) as IModelDoc2;
+            if (opened == null)
+            {
+                throw new InvalidOperationException(string.Format(
+                    CultureInfo.InvariantCulture,
+                    "OpenDoc6 returned null for '{0}' (errors={1}, warnings={2}).",
+                    fullPath, errs, warns));
+            }
+            if (activate)
+                SwConnectionManager.ActivateDocumentSafe(app, opened);
+            return opened;
         }
 
         /// <summary>Creates a reference plane offset by signedOffsetMeters (meters) from basePlane and blanks it.</summary>
@@ -1875,6 +2040,193 @@ namespace SolidWorksMcpServer.Tools
                 list.Add(c);
             }
             return list;
+        }
+
+        /// <summary>Preloads partOrAssyPath silently if needed, inserts it into the assembly at (xM, yM, zM) in meters, syncs configuration + linked Display State, and optionally floats it.</summary>
+        public static IComponent2 AddComponent(
+            this IAssemblyDoc assy,
+            string partOrAssyPath,
+            double xM = 0.0,
+            double yM = 0.0,
+            double zM = 0.0,
+            string configuration = "",
+            bool unfix = true)
+        {
+            assy = assy ?? (_ctxModel as IAssemblyDoc);
+            IModelDoc2 assyDoc = (assy as IModelDoc2) ?? _ctxModel;
+            if (assy == null || assyDoc == null)
+                throw new InvalidOperationException("AddComponent requires an active IAssemblyDoc.");
+            if (string.IsNullOrWhiteSpace(partOrAssyPath))
+                throw new ArgumentNullException("partOrAssyPath");
+
+            string fullPath = Path.GetFullPath(partOrAssyPath.Trim());
+            string cfg = (configuration ?? string.Empty).Trim();
+            ISldWorks app = _ctxApp ?? ResolveActiveApp();
+            if (app != null && File.Exists(fullPath))
+            {
+                OpenDocSilent(app, fullPath, readOnly: false, activate: false, configuration: cfg);
+                SwConnectionManager.ActivateDocumentSafe(app, assyDoc);
+            }
+
+            IComponent2 comp = assy.AddComponent5(
+                fullPath,
+                (int)swAddComponentConfigOptions_e.swAddComponentConfigOptions_CurrentSelectedConfig,
+                string.Empty,
+                !string.IsNullOrEmpty(cfg),
+                cfg,
+                xM, yM, zM);
+            if (comp == null)
+                throw new InvalidOperationException("AddComponent5 returned null for: " + fullPath);
+
+            if (!string.IsNullOrEmpty(cfg))
+                SetComponentConfigurationAndDisplayState(comp, cfg, null, out _, out _, out _);
+
+            if (unfix && comp.IsFixed())
+            {
+                assyDoc.ClearSelection2(true);
+                if (comp.Select4(false, null, false))
+                    assy.UnfixComponent();
+                assyDoc.ClearSelection2(true);
+            }
+            return comp;
+        }
+
+        private static void SelectMatePairIfProvided(IModelDoc2 assyDoc, IAssemblyDoc assy, string selA, string selB)
+        {
+            bool hasA = !string.IsNullOrWhiteSpace(selA);
+            bool hasB = !string.IsNullOrWhiteSpace(selB);
+            if (!hasA && !hasB) return;
+            if (!hasA || !hasB)
+                throw new ArgumentException("Pass both selA and selB (or omit both when entities are already selected with mark=1).");
+
+            assyDoc.ClearSelection2(true);
+            if (!TrySelectSingleMateTarget(assyDoc, assy, selA.Trim(), append: false) ||
+                !TrySelectSingleMateTarget(assyDoc, assy, selB.Trim(), append: true))
+            {
+                assyDoc.ClearSelection2(true);
+                throw new InvalidOperationException("Failed to select mate pair: '" + selA + "' and '" + selB + "'.");
+            }
+        }
+
+        private static bool TrySelectSingleMateTarget(IModelDoc2 assyDoc, IAssemblyDoc assy, string token, bool append)
+        {
+            if (AssemblyGeometryHelper.TrySelectAssemblyTarget(assyDoc, assy, token, append, 1))
+                return true;
+            if (SwConnectionManager.TrySelectByToken(assyDoc, token, append, 1))
+                return true;
+            string[] types = { "PLANE", "AXIS", "FACE", "EDGE", "SKETCHPOINT", "ORIGIN", "" };
+            foreach (string t in types)
+            {
+                if (assyDoc.Extension.SelectByID2(token, t, 0, 0, 0, append, 1, null, 0))
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>Creates an assembly mate on currently selected mark-1 entities (distM in meters, angleRad in radians), verifying swAddMateError_NoError == 1.</summary>
+        public static IMate2 AddMate(
+            this IAssemblyDoc assy,
+            int mateType,
+            int align = (int)swMateAlign_e.swMateAlignCLOSEST,
+            double distM = 0.0,
+            double angleRad = 0.0,
+            bool flip = false,
+            bool lockRotation = false)
+        {
+            assy = assy ?? (_ctxModel as IAssemblyDoc);
+            IModelDoc2 doc = (assy as IModelDoc2) ?? _ctxModel;
+            if (assy == null || doc == null)
+                throw new InvalidOperationException("AddMate requires an active IAssemblyDoc.");
+
+            int errCode;
+            IMate2 mate = assy.AddMate5(
+                mateType, align, flip,
+                distM, distM, distM,
+                1.0, 1.0,
+                angleRad, angleRad, angleRad,
+                false, lockRotation, 0, out errCode);
+            doc.ClearSelection2(true);
+
+            if (mate == null || errCode != (int)swAddMateError_e.swAddMateError_NoError)
+            {
+                throw new InvalidOperationException(string.Format(
+                    CultureInfo.InvariantCulture,
+                    "AddMate5 failed (error_code={0}, mate_type={1}).",
+                    errCode, mateType));
+            }
+            return mate;
+        }
+
+        /// <summary>Creates a Coincident mate between selA and selB (or currently selected mark-1 entities if both omitted).</summary>
+        public static IMate2 AddCoincidentMate(
+            this IAssemblyDoc assy,
+            string selA = null,
+            string selB = null,
+            int align = (int)swMateAlign_e.swMateAlignCLOSEST)
+        {
+            assy = assy ?? (_ctxModel as IAssemblyDoc);
+            IModelDoc2 doc = (assy as IModelDoc2) ?? _ctxModel;
+            if (assy == null || doc == null)
+                throw new InvalidOperationException("AddCoincidentMate requires an active IAssemblyDoc.");
+            SelectMatePairIfProvided(doc, assy, selA, selB);
+            return AddMate(assy, (int)swMateType_e.swMateCOINCIDENT, align);
+        }
+
+        /// <summary>Creates a Distance mate of distM (meters) between selA and selB (or currently selected mark-1 entities).</summary>
+        public static IMate2 AddDistanceMate(
+            this IAssemblyDoc assy,
+            double distM,
+            bool flip = false,
+            int align = (int)swMateAlign_e.swMateAlignALIGNED,
+            string selA = null,
+            string selB = null)
+        {
+            assy = assy ?? (_ctxModel as IAssemblyDoc);
+            IModelDoc2 doc = (assy as IModelDoc2) ?? _ctxModel;
+            if (assy == null || doc == null)
+                throw new InvalidOperationException("AddDistanceMate requires an active IAssemblyDoc.");
+            SelectMatePairIfProvided(doc, assy, selA, selB);
+            return AddMate(assy, (int)swMateType_e.swMateDISTANCE, align, Math.Abs(distM), 0.0, flip);
+        }
+
+        /// <summary>Creates a Distance mate of distMm (millimeters) between selA and selB (or currently selected mark-1 entities).</summary>
+        public static IMate2 AddDistanceMateMm(
+            this IAssemblyDoc assy,
+            double distMm,
+            bool flip = false,
+            int align = (int)swMateAlign_e.swMateAlignALIGNED,
+            string selA = null,
+            string selB = null)
+        {
+            return AddDistanceMate(assy, distMm * 0.001, flip, align, selA, selB);
+        }
+
+        /// <summary>Creates a Distance mate of distIn (inches) between selA and selB (or currently selected mark-1 entities).</summary>
+        public static IMate2 AddDistanceMateIn(
+            this IAssemblyDoc assy,
+            double distIn,
+            bool flip = false,
+            int align = (int)swMateAlign_e.swMateAlignALIGNED,
+            string selA = null,
+            string selB = null)
+        {
+            return AddDistanceMate(assy, distIn * 0.0254, flip, align, selA, selB);
+        }
+
+        /// <summary>Creates a Concentric mate between selA and selB (or currently selected mark-1 entities).</summary>
+        public static IMate2 AddConcentricMate(
+            this IAssemblyDoc assy,
+            string selA = null,
+            string selB = null,
+            bool lockRotation = false,
+            int align = (int)swMateAlign_e.swMateAlignCLOSEST)
+        {
+            assy = assy ?? (_ctxModel as IAssemblyDoc);
+            IModelDoc2 doc = (assy as IModelDoc2) ?? _ctxModel;
+            if (assy == null || doc == null)
+                throw new InvalidOperationException("AddConcentricMate requires an active IAssemblyDoc.");
+            SelectMatePairIfProvided(doc, assy, selA, selB);
+            return AddMate(assy, (int)swMateType_e.swMateCONCENTRIC, align, 0.0, 0.0, false, lockRotation);
         }
 
         /// <summary>Creates a translation MathTransform in meters (x, y, z).</summary>
@@ -3256,7 +3608,7 @@ namespace SolidWorksMcpServer.Tools
         // -----------------------------------------------------------------
 
         /// <summary>Selects a named feature, plane, face/edge token, or entity by optional type.</summary>
-        public static bool Select(IModelDoc2 doc, string name, string type = "", bool append = false, int mark = 0)
+        public static bool Select(this IModelDoc2 doc, string name, string type = "", bool append = false, int mark = 0)
         {
             doc = doc ?? _ctxModel;
             if (doc == null || string.IsNullOrWhiteSpace(name)) return false;
@@ -3267,6 +3619,22 @@ namespace SolidWorksMcpServer.Tools
                     return true;
             }
             return SwConnectionManager.TrySelectByToken(doc, trimmed, append, mark);
+        }
+
+        /// <summary>Selects an entity by type and 3D coordinates (xM, yM, zM) in meters via SelectByID2.</summary>
+        public static bool SelectAt(
+            this IModelDoc2 doc,
+            string type,
+            double xM,
+            double yM,
+            double zM,
+            string name = "",
+            bool append = false,
+            int mark = 0)
+        {
+            doc = doc ?? _ctxModel;
+            if (doc == null) return false;
+            return doc.Extension.SelectByID2(name ?? string.Empty, (type ?? string.Empty).Trim(), xM, yM, zM, append, mark, null, 0);
         }
 
         /// <summary>Selects an entity by firing a ray from (xM, yM, zM) (meters) along (dx, dy, dz) with hit radiusM (meters).</summary>
@@ -3305,12 +3673,24 @@ namespace SolidWorksMcpServer.Tools
             return SelectRay(doc, xMm * 0.001, yMm * 0.001, zMm * 0.001, dx, dy, dz, radiusMm * 0.001, typeWanted, append, mark);
         }
 
+        /// <summary>Clears the active selection list in the bound session document.</summary>
+        public static void ClearSelection()
+        {
+            ClearSelection(_ctxModel, true);
+        }
+
         /// <summary>Clears the active selection list in the document.</summary>
-        public static void ClearSelection(IModelDoc2 doc = null, bool all = true)
+        public static void ClearSelection(this IModelDoc2 doc, bool all = true)
         {
             doc = doc ?? _ctxModel;
             if (doc == null) return;
             try { doc.ClearSelection2(all); } catch { }
+        }
+
+        /// <summary>Shorthand extension to clear the active selection list in the document.</summary>
+        public static void ClearSel(this IModelDoc2 doc, bool all = true)
+        {
+            ClearSelection(doc, all);
         }
 
         /// <summary>Opens a 2D sketch on planeOrFace, runs build(SwSketchScope), optionally auto-fully-defines, and closes the sketch.</summary>
@@ -3415,6 +3795,19 @@ namespace SolidWorksMcpServer.Tools
                 throw new InvalidOperationException("Could not select sketch: " + sketchName);
         }
 
+        /// <summary>Extrudes a boss feature by depthM (meters) from the currently selected sketch (or sketchName if given).</summary>
+        public static IFeature ExtrudeBoss(
+            this IModelDoc2 doc,
+            double depthM,
+            bool midPlane = false,
+            bool reverseDir = false,
+            bool merge = true,
+            string sketchName = null,
+            string name = null)
+        {
+            return ExtrudeBossM(doc, sketchName, depthM, midPlane ? "MidPlane" : "Blind", reverseDir, merge, name);
+        }
+
         /// <summary>Extrudes a boss feature from sketchName by depthM (meters) with Blind/ThroughAll/ThroughAllBoth/MidPlane end condition.</summary>
         public static IFeature ExtrudeBossM(
             IModelDoc2 doc,
@@ -3468,6 +3861,20 @@ namespace SolidWorksMcpServer.Tools
             string name = null)
         {
             return ExtrudeBossM(doc, sketchName, depthIn * 0.0254, endCondition, reverseDir, merge, name);
+        }
+
+        /// <summary>Extrudes a cut feature by depthM (meters) from the currently selected sketch (or sketchName if given).</summary>
+        public static IFeature ExtrudeCut(
+            this IModelDoc2 doc,
+            double depthM,
+            bool throughAll = false,
+            bool midPlane = false,
+            bool reverseDir = false,
+            string sketchName = null,
+            string name = null)
+        {
+            string cond = (throughAll && midPlane) ? "ThroughAllBoth" : (throughAll ? "ThroughAll" : (midPlane ? "MidPlane" : "Blind"));
+            return ExtrudeCutM(doc, sketchName, depthM, cond, reverseDir, name);
         }
 
         /// <summary>Extrudes a cut feature from sketchName by depthM (meters) with Blind/ThroughAll/ThroughAllBoth/MidPlane end condition.</summary>
@@ -3623,7 +4030,7 @@ namespace SolidWorksMcpServer.Tools
         }
 
         /// <summary>Sets a SOLIDWORKS dimension equation or global variable ("name" = expr) using SOLIDWORKS equation syntax.</summary>
-        public static bool SetParam(IModelDoc2 doc, string name, string expr)
+        public static bool SetParam(this IModelDoc2 doc, string name, string expr)
         {
             doc = doc ?? _ctxModel;
             if (doc == null || string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(expr))
@@ -3631,28 +4038,34 @@ namespace SolidWorksMcpServer.Tools
             return UpsertDimensionEquation(doc, name, expr);
         }
 
-        /// <summary>Sets a SOLIDWORKS dimension parameter (e.g. "D1@Sketch1") to valueMm (mm).</summary>
-        public static bool SetParamMm(IModelDoc2 doc, string dimName, double valueMm)
+        /// <summary>Sets a SOLIDWORKS dimension parameter (e.g. "D1@Sketch1") to valueMetersOrRad (meters or radians).</summary>
+        public static bool SetParamM(this IModelDoc2 doc, string dimName, double valueMetersOrRad)
         {
             doc = doc ?? _ctxModel;
             if (doc == null || string.IsNullOrWhiteSpace(dimName)) return false;
             IDimension dim = doc.Parameter(dimName.Trim()) as IDimension;
             if (dim == null) return false;
             int rc = dim.SetSystemValue3(
-                valueMm * 0.001,
+                valueMetersOrRad,
                 (int)swSetValueInConfiguration_e.swSetValue_InThisConfiguration,
                 null);
             return rc == (int)swSetValueReturnStatus_e.swSetValue_Successful;
         }
 
-        /// <summary>Sets a SOLIDWORKS dimension parameter (e.g. "D1@Sketch1") to valueIn (inches).</summary>
-        public static bool SetParamIn(IModelDoc2 doc, string dimName, double valueIn)
+        /// <summary>Sets a SOLIDWORKS dimension parameter (e.g. "D1@Sketch1") to valueMm (mm).</summary>
+        public static bool SetParamMm(this IModelDoc2 doc, string dimName, double valueMm)
         {
-            return SetParamMm(doc, dimName, valueIn * 25.4);
+            return SetParamM(doc, dimName, valueMm * 0.001);
+        }
+
+        /// <summary>Sets a SOLIDWORKS dimension parameter (e.g. "D1@Sketch1") to valueIn (inches).</summary>
+        public static bool SetParamIn(this IModelDoc2 doc, string dimName, double valueIn)
+        {
+            return SetParamM(doc, dimName, valueIn * 0.0254);
         }
 
         /// <summary>Gets a SOLIDWORKS dimension parameter system value (meters or radians), or null if not found.</summary>
-        public static double? GetParam(IModelDoc2 doc, string dimName)
+        public static double? GetParam(this IModelDoc2 doc, string dimName)
         {
             doc = doc ?? _ctxModel;
             if (doc == null || string.IsNullOrWhiteSpace(dimName)) return null;
@@ -3666,18 +4079,56 @@ namespace SolidWorksMcpServer.Tools
         }
 
         /// <summary>Gets a SOLIDWORKS dimension parameter value in millimeters (mm), or null if not found.</summary>
-        public static double? GetParamMm(IModelDoc2 doc, string dimName)
+        public static double? GetParamMm(this IModelDoc2 doc, string dimName)
         {
             double? m = GetParam(doc, dimName);
             return m.HasValue ? m.Value * 1000.0 : (double?)null;
         }
 
+        /// <summary>Gets a SOLIDWORKS dimension parameter value in inches (in), or null if not found.</summary>
+        public static double? GetParamIn(this IModelDoc2 doc, string dimName)
+        {
+            double? m = GetParam(doc, dimName);
+            return m.HasValue ? (m.Value / 0.0254) : (double?)null;
+        }
+
+        /// <summary>Rebuilds the bound session document using EditRebuild3().</summary>
+        public static bool Rebuild()
+        {
+            return Rebuild(_ctxModel, false);
+        }
+
         /// <summary>Rebuilds the document using EditRebuild3() (or ForceRebuild3(false) when force = true).</summary>
-        public static bool Rebuild(IModelDoc2 doc = null, bool force = false)
+        public static bool Rebuild(this IModelDoc2 doc, bool force = false)
         {
             doc = doc ?? _ctxModel;
             if (doc == null) return false;
+            _pendingPostDeleteRebuild = false;
             return force ? doc.ForceRebuild3(false) : doc.EditRebuild3();
+        }
+
+        /// <summary>Rebuilds each distinct non-null SOLIDWORKS document in order via EditRebuild3() and returns how many succeeded.</summary>
+        public static int RebuildAll(params IModelDoc2[] docs)
+        {
+            if (docs == null || docs.Length == 0)
+                return Rebuild(_ctxModel) ? 1 : 0;
+            int okCount = 0;
+            List<IModelDoc2> seen = new List<IModelDoc2>();
+            foreach (IModelDoc2 d in docs)
+            {
+                if (d == null) continue;
+                bool dup = false;
+                for (int i = 0; i < seen.Count; i++)
+                {
+                    if (SameComObject(seen[i], d)) { dup = true; break; }
+                }
+                if (dup) continue;
+                seen.Add(d);
+                if (d.EditRebuild3())
+                    okCount++;
+            }
+            _pendingPostDeleteRebuild = false;
+            return okCount;
         }
 
         /// <summary>Sets an assembly component's ReferencedConfiguration and syncs ReferencedDisplayState2 to the configuration's linked/active Display State.</summary>
@@ -3823,18 +4274,13 @@ namespace SolidWorksMcpServer.Tools
         /// <summary>Draws a 2D polyline from flat [x0, y0, x1, y1, ...] coordinates in millimeters.</summary>
         public List<ISketchSegment> PolylineMm(double[] xyPairsMm, bool closed = false, bool construction = false)
         {
-            List<ISketchSegment> segs = new List<ISketchSegment>();
-            if (xyPairsMm == null || xyPairsMm.Length < 4) return segs;
-            int count = xyPairsMm.Length / 2;
-            for (int i = 0; i < count - 1; i++)
-            {
-                segs.Add(LineMm(xyPairsMm[i * 2], xyPairsMm[i * 2 + 1], xyPairsMm[(i + 1) * 2], xyPairsMm[(i + 1) * 2 + 1], construction));
-            }
-            if (closed && count >= 3)
-            {
-                segs.Add(LineMm(xyPairsMm[(count - 1) * 2], xyPairsMm[(count - 1) * 2 + 1], xyPairsMm[0], xyPairsMm[1], construction));
-            }
-            return segs;
+            return SketchManager.CreatePolylineMm(xyPairsMm, closed, construction);
+        }
+
+        /// <summary>Draws a 2D polyline from flat [x0, y0, x1, y1, ...] coordinates in inches.</summary>
+        public List<ISketchSegment> PolylineIn(double[] xyPairsIn, bool closed = false, bool construction = false)
+        {
+            return SketchManager.CreatePolylineIn(xyPairsIn, closed, construction);
         }
 
         /// <summary>Draws a center rectangle centered at (cxMm, cyMm) with widthMm x heightMm in millimeters.</summary>
@@ -3847,6 +4293,12 @@ namespace SolidWorksMcpServer.Tools
             return SketchManager.CreateCornerRectangleSafe(cx - hw, cy - hh, 0.0, cx + hw, cy + hh, 0.0);
         }
 
+        /// <summary>Draws a center rectangle centered at (cxIn, cyIn) with widthIn x heightIn in inches.</summary>
+        public object RectCenterIn(double cxIn, double cyIn, double widthIn, double heightIn)
+        {
+            return RectCenterMm(cxIn * 25.4, cyIn * 25.4, widthIn * 25.4, heightIn * 25.4);
+        }
+
         /// <summary>Draws a corner rectangle from (x1Mm, y1Mm) to (x2Mm, y2Mm) in millimeters.</summary>
         public object RectCornerMm(double x1Mm, double y1Mm, double x2Mm, double y2Mm)
         {
@@ -3855,12 +4307,24 @@ namespace SolidWorksMcpServer.Tools
                 x2Mm * 0.001, y2Mm * 0.001, 0.0);
         }
 
+        /// <summary>Draws a corner rectangle from (x1In, y1In) to (x2In, y2In) in inches.</summary>
+        public object RectCornerIn(double x1In, double y1In, double x2In, double y2In)
+        {
+            return RectCornerMm(x1In * 25.4, y1In * 25.4, x2In * 25.4, y2In * 25.4);
+        }
+
         /// <summary>Draws a circle centered at (cxMm, cyMm) with diameterMm in millimeters.</summary>
         public ISketchSegment CircleMm(double cxMm, double cyMm, double diameterMm, bool construction = false)
         {
             ISketchSegment seg = SketchManager.CreateCircleByRadius(cxMm * 0.001, cyMm * 0.001, 0.0, 0.5 * diameterMm * 0.001);
             if (seg != null && construction) seg.ConstructionGeometry = true;
             return seg;
+        }
+
+        /// <summary>Draws a circle centered at (cxIn, cyIn) with diameterIn in inches.</summary>
+        public ISketchSegment CircleIn(double cxIn, double cyIn, double diameterIn, bool construction = false)
+        {
+            return CircleMm(cxIn * 25.4, cyIn * 25.4, diameterIn * 25.4, construction);
         }
 
         /// <summary>Draws a 3-point arc from (x1Mm, y1Mm) to (x2Mm, y2Mm) passing through (xmMm, ymMm) in millimeters.</summary>

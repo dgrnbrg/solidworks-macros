@@ -107,6 +107,18 @@
             ensures FeatureManager.EnableFeatureTree = true, and flushes EditRebuild3() when rebuild = true.
             </summary>
         </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.CreateLine2D(SolidWorks.Interop.sldworks.ISketchManager,System.Double,System.Double,System.Double,System.Double,System.Boolean)">
+            <summary>Draws a 2D sketch line from (x1M, y1M) to (x2M, y2M) in meters with AddToDB = true.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.CreatePolyline2D(SolidWorks.Interop.sldworks.ISketchManager,System.Double[],System.Boolean,System.Boolean)">
+            <summary>Draws a 2D polyline from flat [x0, y0, x1, y1, ...] coordinates in meters with AddToDB = true.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.CreatePolylineMm(SolidWorks.Interop.sldworks.ISketchManager,System.Double[],System.Boolean,System.Boolean)">
+            <summary>Draws a 2D polyline from flat [x0, y0, x1, y1, ...] coordinates in millimeters.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.CreatePolylineIn(SolidWorks.Interop.sldworks.ISketchManager,System.Double[],System.Boolean,System.Boolean)">
+            <summary>Draws a 2D polyline from flat [x0, y0, x1, y1, ...] coordinates in inches.</summary>
+        </member>
         <member name="M:SolidWorksMcpServer.Tools.SwHelper.CreateCornerRectangleSafe(SolidWorks.Interop.sldworks.ISketchManager,System.Double,System.Double,System.Double,System.Double,System.Double,System.Double)">
             <summary>
             Draws a closed 4-line corner rectangle directly via ISketchManager.CreateLine with AddToDB = true,
@@ -190,6 +202,9 @@
         <member name="M:SolidWorksMcpServer.Tools.SwHelper.Activate(SolidWorks.Interop.sldworks.ISldWorks,System.String)">
             <summary>Safely activates an open SOLIDWORKS document by title or file path using the given ISldWorks instance.</summary>
         </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.OpenDocSilent(SolidWorks.Interop.sldworks.ISldWorks,System.String,System.Boolean,System.Boolean,System.String)">
+            <summary>Silently opens a SOLIDWORKS document (.SLDPRT/.SLDASM/.SLDDRW or neutral CAD) without modal prompts, reusing any already-loaded instance.</summary>
+        </member>
         <member name="M:SolidWorksMcpServer.Tools.SwHelper.MakeOffsetPlane(SolidWorks.Interop.sldworks.IModelDoc2,System.String,System.Double,System.String)">
             <summary>Creates a reference plane offset by signedOffsetMeters (meters) from basePlane and blanks it.</summary>
         </member>
@@ -222,6 +237,27 @@
         </member>
         <member name="M:SolidWorksMcpServer.Tools.SwHelper.TopComponents(SolidWorks.Interop.sldworks.IAssemblyDoc,System.String,System.Boolean)">
             <summary>Returns the top-level components in an assembly (optionally filtering out suppressed ones).</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.AddComponent(SolidWorks.Interop.sldworks.IAssemblyDoc,System.String,System.Double,System.Double,System.Double,System.String,System.Boolean)">
+            <summary>Preloads partOrAssyPath silently if needed, inserts it into the assembly at (xM, yM, zM) in meters, syncs configuration + linked Display State, and optionally floats it.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.AddMate(SolidWorks.Interop.sldworks.IAssemblyDoc,System.Int32,System.Int32,System.Double,System.Double,System.Boolean,System.Boolean)">
+            <summary>Creates an assembly mate on currently selected mark-1 entities (distM in meters, angleRad in radians), verifying swAddMateError_NoError == 1.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.AddCoincidentMate(SolidWorks.Interop.sldworks.IAssemblyDoc,System.String,System.String,System.Int32)">
+            <summary>Creates a Coincident mate between selA and selB (or currently selected mark-1 entities if both omitted).</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.AddDistanceMate(SolidWorks.Interop.sldworks.IAssemblyDoc,System.Double,System.Boolean,System.Int32,System.String,System.String)">
+            <summary>Creates a Distance mate of distM (meters) between selA and selB (or currently selected mark-1 entities).</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.AddDistanceMateMm(SolidWorks.Interop.sldworks.IAssemblyDoc,System.Double,System.Boolean,System.Int32,System.String,System.String)">
+            <summary>Creates a Distance mate of distMm (millimeters) between selA and selB (or currently selected mark-1 entities).</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.AddDistanceMateIn(SolidWorks.Interop.sldworks.IAssemblyDoc,System.Double,System.Boolean,System.Int32,System.String,System.String)">
+            <summary>Creates a Distance mate of distIn (inches) between selA and selB (or currently selected mark-1 entities).</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.AddConcentricMate(SolidWorks.Interop.sldworks.IAssemblyDoc,System.String,System.String,System.Boolean,System.Int32)">
+            <summary>Creates a Concentric mate between selA and selB (or currently selected mark-1 entities).</summary>
         </member>
         <member name="M:SolidWorksMcpServer.Tools.SwHelper.MakeTransform(System.Double[],System.Double[],System.Double[],System.Double[])">
             <summary>Creates a translation MathTransform in meters (x, y, z).</summary>
@@ -289,14 +325,23 @@
         <member name="M:SolidWorksMcpServer.Tools.SwHelper.Select(SolidWorks.Interop.sldworks.IModelDoc2,System.String,System.String,System.Boolean,System.Int32)">
             <summary>Selects a named feature, plane, face/edge token, or entity by optional type.</summary>
         </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.SelectAt(SolidWorks.Interop.sldworks.IModelDoc2,System.String,System.Double,System.Double,System.Double,System.String,System.Boolean,System.Int32)">
+            <summary>Selects an entity by type and 3D coordinates (xM, yM, zM) in meters via SelectByID2.</summary>
+        </member>
         <member name="M:SolidWorksMcpServer.Tools.SwHelper.SelectRay(SolidWorks.Interop.sldworks.IModelDoc2,System.Double,System.Double,System.Double,System.Double,System.Double,System.Double,System.Double,System.Int32,System.Boolean,System.Int32)">
             <summary>Selects an entity by firing a ray from (xM, yM, zM) (meters) along (dx, dy, dz) with hit radiusM (meters).</summary>
         </member>
         <member name="M:SolidWorksMcpServer.Tools.SwHelper.SelectRayMm(SolidWorks.Interop.sldworks.IModelDoc2,System.Double,System.Double,System.Double,System.Double,System.Double,System.Double,System.Double,System.Int32,System.Boolean,System.Int32)">
             <summary>Selects an entity by firing a ray from (xMm, yMm, zMm) (mm) along (dx, dy, dz) with hit radiusMm (mm).</summary>
         </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.ClearSelection">
+            <summary>Clears the active selection list in the bound session document.</summary>
+        </member>
         <member name="M:SolidWorksMcpServer.Tools.SwHelper.ClearSelection(SolidWorks.Interop.sldworks.IModelDoc2,System.Boolean)">
             <summary>Clears the active selection list in the document.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.ClearSel(SolidWorks.Interop.sldworks.IModelDoc2,System.Boolean)">
+            <summary>Shorthand extension to clear the active selection list in the document.</summary>
         </member>
         <member name="M:SolidWorksMcpServer.Tools.SwHelper.SketchOn(SolidWorks.Interop.sldworks.IModelDoc2,System.String,System.Action{SolidWorksMcpServer.Tools.SwSketchScope},System.Boolean,System.String)">
             <summary>Opens a 2D sketch on planeOrFace, runs build(SwSketchScope), optionally auto-fully-defines, and closes the sketch.</summary>
@@ -307,6 +352,9 @@
         <member name="M:SolidWorksMcpServer.Tools.SwHelper.MakeOffsetPlaneIn(SolidWorks.Interop.sldworks.IModelDoc2,System.String,System.Double,System.String)">
             <summary>Creates a reference plane offset by signedOffsetIn (inches) from basePlane and blanks it.</summary>
         </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.ExtrudeBoss(SolidWorks.Interop.sldworks.IModelDoc2,System.Double,System.Boolean,System.Boolean,System.Boolean,System.String,System.String)">
+            <summary>Extrudes a boss feature by depthM (meters) from the currently selected sketch (or sketchName if given).</summary>
+        </member>
         <member name="M:SolidWorksMcpServer.Tools.SwHelper.ExtrudeBossM(SolidWorks.Interop.sldworks.IModelDoc2,System.String,System.Double,System.String,System.Boolean,System.Boolean,System.String)">
             <summary>Extrudes a boss feature from sketchName by depthM (meters) with Blind/ThroughAll/ThroughAllBoth/MidPlane end condition.</summary>
         </member>
@@ -315,6 +363,9 @@
         </member>
         <member name="M:SolidWorksMcpServer.Tools.SwHelper.ExtrudeBossIn(SolidWorks.Interop.sldworks.IModelDoc2,System.String,System.Double,System.String,System.Boolean,System.Boolean,System.String)">
             <summary>Extrudes a boss feature from sketchName by depthIn (inches) with Blind/ThroughAll/ThroughAllBoth/MidPlane end condition.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.ExtrudeCut(SolidWorks.Interop.sldworks.IModelDoc2,System.Double,System.Boolean,System.Boolean,System.Boolean,System.String,System.String)">
+            <summary>Extrudes a cut feature by depthM (meters) from the currently selected sketch (or sketchName if given).</summary>
         </member>
         <member name="M:SolidWorksMcpServer.Tools.SwHelper.ExtrudeCutM(SolidWorks.Interop.sldworks.IModelDoc2,System.String,System.Double,System.String,System.Boolean,System.String)">
             <summary>Extrudes a cut feature from sketchName by depthM (meters) with Blind/ThroughAll/ThroughAllBoth/MidPlane end condition.</summary>
@@ -340,6 +391,9 @@
         <member name="M:SolidWorksMcpServer.Tools.SwHelper.SetParam(SolidWorks.Interop.sldworks.IModelDoc2,System.String,System.String)">
             <summary>Sets a SOLIDWORKS dimension equation or global variable ("name" = expr) using SOLIDWORKS equation syntax.</summary>
         </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.SetParamM(SolidWorks.Interop.sldworks.IModelDoc2,System.String,System.Double)">
+            <summary>Sets a SOLIDWORKS dimension parameter (e.g. "D1@Sketch1") to valueMetersOrRad (meters or radians).</summary>
+        </member>
         <member name="M:SolidWorksMcpServer.Tools.SwHelper.SetParamMm(SolidWorks.Interop.sldworks.IModelDoc2,System.String,System.Double)">
             <summary>Sets a SOLIDWORKS dimension parameter (e.g. "D1@Sketch1") to valueMm (mm).</summary>
         </member>
@@ -352,8 +406,17 @@
         <member name="M:SolidWorksMcpServer.Tools.SwHelper.GetParamMm(SolidWorks.Interop.sldworks.IModelDoc2,System.String)">
             <summary>Gets a SOLIDWORKS dimension parameter value in millimeters (mm), or null if not found.</summary>
         </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.GetParamIn(SolidWorks.Interop.sldworks.IModelDoc2,System.String)">
+            <summary>Gets a SOLIDWORKS dimension parameter value in inches (in), or null if not found.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.Rebuild">
+            <summary>Rebuilds the bound session document using EditRebuild3().</summary>
+        </member>
         <member name="M:SolidWorksMcpServer.Tools.SwHelper.Rebuild(SolidWorks.Interop.sldworks.IModelDoc2,System.Boolean)">
             <summary>Rebuilds the document using EditRebuild3() (or ForceRebuild3(false) when force = true).</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwHelper.RebuildAll(SolidWorks.Interop.sldworks.IModelDoc2[])">
+            <summary>Rebuilds each distinct non-null SOLIDWORKS document in order via EditRebuild3() and returns how many succeeded.</summary>
         </member>
         <member name="M:SolidWorksMcpServer.Tools.SwHelper.SetComponentConfigurationAndDisplayState(SolidWorks.Interop.sldworks.IComponent2,System.String,System.String,System.String@,System.String@,System.String@)">
             <summary>Sets an assembly component's ReferencedConfiguration and syncs ReferencedDisplayState2 to the configuration's linked/active Display State.</summary>
@@ -379,14 +442,26 @@
         <member name="M:SolidWorksMcpServer.Tools.SwSketchScope.PolylineMm(System.Double[],System.Boolean,System.Boolean)">
             <summary>Draws a 2D polyline from flat [x0, y0, x1, y1, ...] coordinates in millimeters.</summary>
         </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwSketchScope.PolylineIn(System.Double[],System.Boolean,System.Boolean)">
+            <summary>Draws a 2D polyline from flat [x0, y0, x1, y1, ...] coordinates in inches.</summary>
+        </member>
         <member name="M:SolidWorksMcpServer.Tools.SwSketchScope.RectCenterMm(System.Double,System.Double,System.Double,System.Double)">
             <summary>Draws a center rectangle centered at (cxMm, cyMm) with widthMm x heightMm in millimeters.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwSketchScope.RectCenterIn(System.Double,System.Double,System.Double,System.Double)">
+            <summary>Draws a center rectangle centered at (cxIn, cyIn) with widthIn x heightIn in inches.</summary>
         </member>
         <member name="M:SolidWorksMcpServer.Tools.SwSketchScope.RectCornerMm(System.Double,System.Double,System.Double,System.Double)">
             <summary>Draws a corner rectangle from (x1Mm, y1Mm) to (x2Mm, y2Mm) in millimeters.</summary>
         </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwSketchScope.RectCornerIn(System.Double,System.Double,System.Double,System.Double)">
+            <summary>Draws a corner rectangle from (x1In, y1In) to (x2In, y2In) in inches.</summary>
+        </member>
         <member name="M:SolidWorksMcpServer.Tools.SwSketchScope.CircleMm(System.Double,System.Double,System.Double,System.Boolean)">
             <summary>Draws a circle centered at (cxMm, cyMm) with diameterMm in millimeters.</summary>
+        </member>
+        <member name="M:SolidWorksMcpServer.Tools.SwSketchScope.CircleIn(System.Double,System.Double,System.Double,System.Boolean)">
+            <summary>Draws a circle centered at (cxIn, cyIn) with diameterIn in inches.</summary>
         </member>
         <member name="M:SolidWorksMcpServer.Tools.SwSketchScope.Arc3PtMm(System.Double,System.Double,System.Double,System.Double,System.Double,System.Double,System.Boolean)">
             <summary>Draws a 3-point arc from (x1Mm, y1Mm) to (x2Mm, y2Mm) passing through (xmMm, ymMm) in millimeters.</summary>

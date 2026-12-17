@@ -32,21 +32,21 @@ namespace SolidWorksMcpServer.Tools
             host.RegisterTool(new McpToolDefinition
             {
                 Name = "sw_create_2d_sketch",
-                Description = "Create a 2D sketch (or batch 'sketches') on a plane/face with model-space coords, relations, dimensions, and auto-fully-define.",
+                Description = "Create 2D sketch (or batch 'sketches') on plane/face with relations, dimensions, and auto-fully-define.",
                 InputSchema = JsonHelper.Schema(new Dictionary<string, object>
                 {
-                    { "plane_or_face", JsonHelper.Prop("string", "Plane name or face token.", "Front Plane") },
-                    { "sketch_name", JsonHelper.Prop("string", "Sketch name.") },
-                    { "units", JsonHelper.Prop("string", "Units: mm, in, or m.") },
-                    { "model_space_coords", JsonHelper.Prop("boolean", "Project 3D coords via ModelToSketchTransform (true) or use raw 2D (false).", true) },
-                    { "entities", JsonHelper.ArrayProp("object", "Entities ({id?, type: 'line'|'centerline'|'polyline'|'circle'|'rect_center'|'rect_corner'|'arc_3pt'|'slot'|'polygon'|'spline', ...}).") },
-                    { "relations", JsonHelper.ArrayProp("object", "Geometric relations [{type, entities, centerline?}].") },
-                    { "dimensions", JsonHelper.ArrayProp("object", "Driving dimensions [{type?, entity?, from?, to?, value?, expression?, name?}].") },
-                    { "constraints", JsonHelper.ArrayProp("string", "Legacy constraint names or relation objects.") },
-                    { "auto_fully_define", JsonHelper.Prop("boolean", "Auto-run FullyDefineSketch.", true) },
-                    { "close_sketch", JsonHelper.Prop("boolean", "Exit sketch after creation.", true) },
-                    { "sketches", JsonHelper.ArrayProp("object", "Batch sketch specs in one Undo transaction.") },
-                    { "target_doc", JsonHelper.Prop("string", "Document title/path.") }
+                    { "plane_or_face", JsonHelper.Prop("string", null, "Front Plane") },
+                    { "sketch_name", JsonHelper.Prop("string", null) },
+                    { "units", JsonHelper.Prop("string", "mm, in, or m.") },
+                    { "model_space_coords", JsonHelper.Prop("boolean", "Project 3D coords.", true) },
+                    { "entities", JsonHelper.ArrayProp("object", "Entities [{id?, type, ...}].") },
+                    { "relations", JsonHelper.ArrayProp("object", "Relations [{type, entities}].") },
+                    { "dimensions", JsonHelper.ArrayProp("object", "Dimensions [{type?, entity?, from?, to?, value?, expression?, name?}].") },
+                    { "constraints", JsonHelper.ArrayProp("string", null) },
+                    { "auto_fully_define", JsonHelper.Prop("boolean", null, true) },
+                    { "close_sketch", JsonHelper.Prop("boolean", null, true) },
+                    { "sketches", JsonHelper.ArrayProp("object", "Batch sketch specs.") },
+                    { "target_doc", JsonHelper.Prop("string", null) }
                 }),
                 Handler = args => HandleCreate2DSketch(swMgr, args)
             });

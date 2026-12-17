@@ -12,6 +12,7 @@
         "sw_capture_viewport_quad": { "eager": true },
         "sw_audit_dfm": { "eager": true },
         "sw_measure_clearance": { "eager": true },
+        "sw_audit_assembly_mates": { "eager": true },
         "sw_build_part_features": { "eager": true },
         "sw_execute_csharp": { "eager": true },
         "sw_inspect_helpers": { "eager": true },

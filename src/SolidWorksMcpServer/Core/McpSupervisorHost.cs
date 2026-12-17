@@ -24,6 +24,8 @@ namespace SolidWorksMcpServer.Core
         private const string ShutdownCommand = "@@SHUTDOWN@@";
         private const string ShutdownAck = "@@SHUTDOWN_ACK@@";
         private static long _daemonSeq;
+        private static readonly string SupervisorStartupFingerprint =
+            ComputeBinFingerprint(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location));
 
         private sealed class WorkerSession : IDisposable
         {
@@ -263,6 +265,12 @@ namespace SolidWorksMcpServer.Core
 
             // Hot-swap daemon if bin/ fingerprint changed (<1 ms check), or spawn if dead.
             string currentFp = ComputeBinFingerprint(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location));
+            if (string.Equals(toolName, "sw_inspect_helpers", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(currentFp, SupervisorStartupFingerprint, StringComparison.Ordinal))
+            {
+                return metadataHost.ProcessRawLine(rawJson);
+            }
+
             if (worker == null || IsWorkerDead(worker))
             {
                 worker?.Dispose();

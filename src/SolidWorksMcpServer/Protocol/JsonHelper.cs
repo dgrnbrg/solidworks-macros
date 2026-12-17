@@ -170,9 +170,10 @@ namespace SolidWorksMcpServer.Protocol
         {
             Dictionary<string, object> p = new Dictionary<string, object>
             {
-                { "type", type },
-                { "description", description }
+                { "type", type }
             };
+            if (!string.IsNullOrWhiteSpace(description))
+                p["description"] = description;
             if (defaultValue != null)
                 p["default"] = defaultValue;
             if (enumValues != null && enumValues.Length > 0)
@@ -182,12 +183,14 @@ namespace SolidWorksMcpServer.Protocol
 
         public static Dictionary<string, object> ArrayProp(string itemType, string description)
         {
-            return new Dictionary<string, object>
+            Dictionary<string, object> p = new Dictionary<string, object>
             {
                 { "type", "array" },
-                { "description", description },
                 { "items", new Dictionary<string, object> { { "type", itemType } } }
             };
+            if (!string.IsNullOrWhiteSpace(description))
+                p["description"] = description;
+            return p;
         }
     }
 }
