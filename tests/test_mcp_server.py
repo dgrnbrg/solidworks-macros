@@ -2008,11 +2008,13 @@ return new {{
         self.assertIn("link_display_states", skill_txt)
         self.assertIn("set_configuration", skill_txt)
         self.assertIn("ReferencedDisplayState2", skill_txt)
+        self.assertIn("texture.p2m", skill_txt)
+        self.assertIn("migrate_visualize_textures", skill_txt)
 
         if not MCP_EXE.exists():
             raise unittest.SkipTest(f"MCP executable not built yet: {MCP_EXE}")
 
-        code = """
+        code = r"""
 var ver = typeof(AppearanceTools).Assembly.GetName().Version;
 bool abiMatchHit = TrampolineBridge.IsHelperAbiMismatch(
     "System.MissingMethodException",
@@ -2069,6 +2071,28 @@ bool fnPlusX = AppearanceTools.MatchesFaceNormalVector(new[] { 1.0, 0.0, 0.0 }, 
 bool fnMinusX = AppearanceTools.MatchesFaceNormalVector(new[] { -1.0, 0.0, 0.0 }, "±x");
 bool fnPlusZ = AppearanceTools.MatchesFaceNormalVector(new[] { 0.0, 0.0, 1.0 }, "±x");
 
+string fakeSwDir = @"C:\Program Files\Dassault Systemes\SOLIDWORKS 3DEXPERIENCE R2027x\SOLIDWORKS";
+string p2mDefault = AppearanceTools.SelectVisualizeSafeImageP2mPath(fakeSwDir, null);
+string p2mOverriddenWalnut = AppearanceTools.SelectVisualizeSafeImageP2mPath(fakeSwDir, "satin_walnut");
+string p2mOverriddenMarble = AppearanceTools.SelectVisualizeSafeImageP2mPath(fakeSwDir, "marble_green");
+string p2mOverriddenCotton = AppearanceTools.SelectVisualizeSafeImageP2mPath(fakeSwDir, "white_cotton");
+bool migWalnutCustom = AppearanceTools.NeedsVisualizeTextureP2mMigration(
+    fakeSwDir + @"\data\graphics\Materials\organic\wood\walnut\satin finished walnut 2d.p2m",
+    @"D:\cad files\tyler project\textures\cumaru_slice_01.jpg",
+    fakeSwDir);
+bool migAlreadyTextureP2m = AppearanceTools.NeedsVisualizeTextureP2mMigration(
+    fakeSwDir + @"\data\graphics\Materials\texture.p2m",
+    @"D:\cad files\tyler project\textures\cumaru_slice_01.jpg",
+    fakeSwDir);
+bool migStockSwTexture = AppearanceTools.NeedsVisualizeTextureP2mMigration(
+    fakeSwDir + @"\data\graphics\Materials\organic\wood\walnut\satin finished walnut 2d.p2m",
+    @"Images\textures\organic\wood\walnut\satin finished walnut.jpg",
+    fakeSwDir);
+bool migNoImageSolid = AppearanceTools.NeedsVisualizeTextureP2mMigration(
+    fakeSwDir + @"\data\graphics\Materials\solid\whitesolid.p2m",
+    "",
+    fakeSwDir);
+
 return new
 {
     ver_build = ver.Build,
@@ -2099,7 +2123,15 @@ return new
     zrail_yz_companion = zRailPlan.NeedsYzSideFaceCompanion,
     fnPlusX,
     fnMinusX,
-    fnPlusZ
+    fnPlusZ,
+    p2mDefault,
+    p2mOverriddenWalnut,
+    p2mOverriddenMarble,
+    p2mOverriddenCotton,
+    migWalnutCustom,
+    migAlreadyTextureP2m,
+    migStockSwTexture,
+    migNoImageSolid
 };
 """.strip()
 
@@ -2169,6 +2201,16 @@ return new
         self.assertTrue(res["fnPlusX"])
         self.assertTrue(res["fnMinusX"])
         self.assertFalse(res["fnPlusZ"])
+
+        expected_tex_p2m = r"C:\Program Files\Dassault Systemes\SOLIDWORKS 3DEXPERIENCE R2027x\SOLIDWORKS\data\graphics\Materials\texture.p2m"
+        self.assertEqual(res["p2mDefault"], expected_tex_p2m)
+        self.assertEqual(res["p2mOverriddenWalnut"], expected_tex_p2m)
+        self.assertEqual(res["p2mOverriddenMarble"], expected_tex_p2m)
+        self.assertEqual(res["p2mOverriddenCotton"], expected_tex_p2m)
+        self.assertTrue(res["migWalnutCustom"])
+        self.assertFalse(res["migAlreadyTextureP2m"])
+        self.assertFalse(res["migStockSwTexture"])
+        self.assertFalse(res["migNoImageSolid"])
 
         self.assertFalse(by_id[3]["result"]["isError"], by_id[3]["result"]["content"][0]["text"])
         helper_text = by_id[3]["result"]["content"][0]["text"]

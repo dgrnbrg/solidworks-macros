@@ -53,6 +53,8 @@ namespace SolidWorksMcpServer.Tools
 
         private static readonly Dictionary<string, string> BuiltInP2mPresets = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
+            { "texture", @"texture.p2m" },
+            { "custom_texture", @"texture.p2m" },
             { "satin_walnut", @"organic\wood\walnut\satin finished walnut 2d.p2m" },
             { "satin_oak", @"organic\wood\oak\satin finished oak 2d.p2m" },
             { "satin_brass", @"metal\brass\satin finish brass.p2m" },
@@ -268,6 +270,16 @@ namespace SolidWorksMcpServer.Tools
                 };
                 isError = true;
                 return false;
+            }
+
+            // 2b. In-place migration of custom external image textures onto Visualize-safe texture.p2m
+            string earlyPreset = (JsonHelper.GetString(opArgs, "p2m_preset") ?? string.Empty).Trim();
+            if (string.Equals(earlyPreset, "migrate_visualize_textures", StringComparison.OrdinalIgnoreCase))
+            {
+                bool allCfgs = string.IsNullOrWhiteSpace(JsonHelper.GetString(opArgs, "configuration"));
+                opPayload = MigrateCustomTexturesToVisualizeP2m(app, doc, allCfgs);
+                opPayload["linked_display_states"] = linkedDisplayStates;
+                return true;
             }
 
             // 3. Resolve targets in active configuration
@@ -869,11 +881,15 @@ namespace SolidWorksMcpServer.Tools
             }
 
             // Re-attach surviving non-target entities in activeDisplayStateName so untouched bodies keep their materials
+            string swExeDir = app != null ? app.GetExecutablePath() : null;
             foreach (ClonedMaterialSnapshot snap in clonesToRestore)
             {
                 try
                 {
-                    RenderMaterial clone = (RenderMaterial)ext.CreateRenderMaterial(snap.FileName);
+                    string cloneP2m = NeedsVisualizeTextureP2mMigration(snap.FileName, snap.TextureFilename, swExeDir)
+                        ? ResolveImageTextureP2mPath(app, null)
+                        : snap.FileName;
+                    RenderMaterial clone = (RenderMaterial)ext.CreateRenderMaterial(cloneP2m);
                     if (clone == null) continue;
                     if (!string.IsNullOrEmpty(snap.TextureFilename) && File.Exists(snap.TextureFilename))
                         clone.TextureFilename = snap.TextureFilename;
@@ -1259,6 +1275,306 @@ namespace SolidWorksMcpServer.Tools
                 return cand;
 
             return Path.Combine(matRoot, BuiltInP2mPresets[fallbackPreset]);
+        }
+
+        /// <summary>
+        /// Selects SOLIDWORKS's generic <c>data\graphics\Materials\texture.p2m</c> (<c>"sw_shader" texture</c>)
+        /// whenever a custom external 2D image texture is applied. Built-in SOLIDWORKS species/stone/fabric
+        /// <c>.p2m</c> presets map to predefined <c>DsPbrMaterial</c> shaders in SOLIDWORKS Visualize
+        /// (<c>p2mToDspbr.dat</c>) that discard <c>IRenderMaterial.TextureFilename</c> and substitute stock
+        /// library textures, whereas <c>texture.p2m</c> imports custom images at 1:1 scale without collapsing slices.
+        /// </summary>
+        public static string SelectVisualizeSafeImageP2mPath(string swExecutableDir, string requestedPresetOrPath)
+        {
+            string swDir = (swExecutableDir ?? string.Empty).Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string matRoot = string.IsNullOrEmpty(swDir)
+                ? Path.Combine("data", "graphics", "Materials")
+                : Path.Combine(swDir, "data", "graphics", "Materials");
+            string defaultTexP2m = Path.Combine(matRoot, "texture.p2m");
+
+            if (!string.IsNullOrWhiteSpace(requestedPresetOrPath))
+            {
+                string key = requestedPresetOrPath.Trim();
+                if (!BuiltInP2mPresets.ContainsKey(key) &&
+                    Path.IsPathRooted(key) &&
+                    key.EndsWith(".p2m", StringComparison.OrdinalIgnoreCase))
+                {
+                    bool insideSwInstall = !string.IsNullOrEmpty(swDir) &&
+                        key.StartsWith(swDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+                    if (!insideSwInstall && File.Exists(key))
+                        return key;
+                    if (string.Equals(Path.GetFileName(key), "texture.p2m", StringComparison.OrdinalIgnoreCase) && File.Exists(key))
+                        return key;
+                }
+            }
+
+            return defaultTexP2m;
+        }
+
+        /// <summary>
+        /// Returns true when an existing <c>IRenderMaterial</c> carries a custom external image file in
+        /// <paramref name="textureFilename"/> while still bound to a built-in SOLIDWORKS species/stone/fabric
+        /// <c>.p2m</c> shader (instead of <c>texture.p2m</c>) that SOLIDWORKS Visualize would override with a stock DsPBR material.
+        /// </summary>
+        public static bool NeedsVisualizeTextureP2mMigration(string currentP2mFileName, string textureFilename, string swExecutableDir)
+        {
+            if (string.IsNullOrWhiteSpace(textureFilename))
+                return false;
+
+            string tex = textureFilename.Trim();
+            if (!Path.IsPathRooted(tex))
+                return false;
+
+            string swDir = (swExecutableDir ?? string.Empty).Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (!string.IsNullOrEmpty(swDir) &&
+                tex.StartsWith(swDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            string curP2m = (currentP2mFileName ?? string.Empty).Trim();
+            if (string.Equals(Path.GetFileName(curP2m), "texture.p2m", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            if (!string.IsNullOrEmpty(curP2m) &&
+                Path.IsPathRooted(curP2m) &&
+                !string.IsNullOrEmpty(swDir) &&
+                !curP2m.StartsWith(swDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        private static string ResolveImageTextureP2mPath(ISldWorks app, string requestedPresetOrPath)
+        {
+            string swDir = app != null ? app.GetExecutablePath() : string.Empty;
+            string cand = SelectVisualizeSafeImageP2mPath(swDir, requestedPresetOrPath);
+            if (File.Exists(cand))
+                return cand;
+            return ResolveP2mPath(app, requestedPresetOrPath, "texture");
+        }
+
+        /// <summary>
+        /// Upgrades all custom-image <c>IRenderMaterial</c> appearances in <paramref name="doc"/> onto
+        /// <c>data\graphics\Materials\texture.p2m</c> in-place so SOLIDWORKS Visualize imports their custom
+        /// <c>TextureFilename</c>, exact 3D Box-Mapping UVs, rotations, sheens, and Display States at 1:1 scale.
+        /// </summary>
+        public static Dictionary<string, object> MigrateCustomTexturesToVisualizeP2m(
+            ISldWorks app,
+            IModelDoc2 doc,
+            bool includeAllConfigurations = true)
+        {
+            if (app == null) throw new ArgumentNullException(nameof(app));
+            if (doc == null) throw new ArgumentNullException(nameof(doc));
+
+            string swDir = app.GetExecutablePath();
+            string textureP2mPath = ResolveImageTextureP2mPath(app, null);
+            IModelDocExtension ext = doc.Extension;
+            IConfigurationManager cfgMgr = doc.ConfigurationManager;
+
+            string origCfgName = cfgMgr?.ActiveConfiguration?.Name ?? string.Empty;
+            string[] origCfgDs = cfgMgr?.ActiveConfiguration != null
+                ? AsStringArray(cfgMgr.ActiveConfiguration.GetDisplayStates())
+                : new string[0];
+            string origDsName = origCfgDs.Length > 0 ? origCfgDs[0] : string.Empty;
+
+            string[] configNames = includeAllConfigurations
+                ? AsStringArray(doc.GetConfigurationNames())
+                : (!string.IsNullOrEmpty(origCfgName) ? new[] { origCfgName } : new string[0]);
+            if (configNames.Length == 0 && !string.IsNullOrEmpty(origCfgName))
+                configNames = new[] { origCfgName };
+
+            HashSet<string> visitedDisplayStates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            List<Dictionary<string, object>> migratedItems = new List<Dictionary<string, object>>();
+            int inspectedCount = 0;
+            int alreadyCleanCount = 0;
+
+            foreach (string cfgName in configNames)
+            {
+                if (!string.IsNullOrEmpty(cfgName) &&
+                    !string.Equals(cfgMgr?.ActiveConfiguration?.Name, cfgName, StringComparison.OrdinalIgnoreCase))
+                {
+                    doc.ShowConfiguration2(cfgName);
+                }
+
+                IConfiguration cfg = cfgMgr?.ActiveConfiguration ?? (!string.IsNullOrEmpty(cfgName) ? doc.GetConfigurationByName(cfgName) as IConfiguration : null);
+                string[] dsList = cfg != null ? AsStringArray(cfg.GetDisplayStates()) : new[] { string.Empty };
+                if (dsList.Length == 0) dsList = new[] { string.Empty };
+                string cfgStartDs = dsList[0];
+
+                foreach (string dsName in dsList)
+                {
+                    string visitKey = string.IsNullOrEmpty(dsName) ? ("__cfg__:" + cfgName) : dsName;
+                    if (!visitedDisplayStates.Add(visitKey))
+                        continue;
+
+                    if (cfg != null && !string.IsNullOrEmpty(dsName))
+                    {
+                        try { cfg.ApplyDisplayState(dsName); } catch { }
+                    }
+
+                    object[] rms = ext.GetRenderMaterials2((int)swDisplayStateOpts_e.swThisDisplayState, null) as object[];
+                    if (rms == null || rms.Length == 0)
+                        continue;
+
+                    foreach (object rmo in rms)
+                    {
+                        IRenderMaterial rm = rmo as IRenderMaterial;
+                        if (rm == null) continue;
+                        inspectedCount++;
+
+                        string texPath = rm.TextureFilename;
+                        string oldP2mFull = rm.FileName;
+                        if (!NeedsVisualizeTextureP2mMigration(oldP2mFull, texPath, swDir))
+                        {
+                            if (!string.IsNullOrWhiteSpace(texPath) &&
+                                string.Equals(Path.GetFileName(oldP2mFull ?? string.Empty), "texture.p2m", StringComparison.OrdinalIgnoreCase))
+                            {
+                                alreadyCleanCount++;
+                            }
+                            continue;
+                        }
+
+                        if (!File.Exists(texPath))
+                            continue;
+
+                        int entCount = rm.GetEntitiesCount();
+                        object[] ents = entCount > 0 ? (rm.GetEntities() as object[]) : null;
+                        int mappingType = rm.MappingType;
+                        bool fixedAspect = rm.FixedAspectRatio;
+                        double widthM = rm.Width;
+                        double heightM = rm.Height;
+                        double rotDeg = NormalizeAngleDeg(rm.RotationAngle * RAD_TO_DEG);
+                        double xPosM = rm.XPosition;
+                        double yPosM = rm.YPosition;
+                        bool doubleSided = rm.DoubleSided;
+                        double ambient = rm.Ambient;
+                        double diffuse = rm.Diffuse;
+                        double specular = rm.Specular;
+                        double glossy = rm.Glossy;
+                        double reflectivity = rm.Reflectivity;
+                        int primaryColor = (rm.ColorForm == 4 && rm.PrimaryColor != 0) ? rm.PrimaryColor : 0xFFFFFF;
+
+                        string[] linkedStates = AsStringArray(rm.GetLinkedDisplayStates());
+                        string[] otherStates = !string.IsNullOrEmpty(dsName)
+                            ? linkedStates.Where(s => !string.Equals(s, dsName, StringComparison.OrdinalIgnoreCase)).ToArray()
+                            : new string[0];
+
+                        bool detached = false;
+                        if (otherStates.Length > 0)
+                        {
+                            try
+                            {
+                                detached = rm.SetLinkedDisplayStates((int)swDisplayStateOpts_e.swSpecifyDisplayState, otherStates);
+                            }
+                            catch { detached = false; }
+                        }
+                        if (!detached)
+                        {
+                            rm.GetMaterialIds(out int id1, out int id2);
+                            try
+                            {
+                                if (ext.DeleteDisplayStateSpecificRenderMaterial(new int[] { id1 }, new int[] { id2 }))
+                                    detached = true;
+                            }
+                            catch { }
+                            if (!detached && otherStates.Length == 0)
+                            {
+                                try
+                                {
+                                    if (ext.DeleteRenderMaterial(id1, true))
+                                        detached = true;
+                                }
+                                catch { }
+                            }
+                        }
+
+                        RenderMaterial rmNew = (RenderMaterial)ext.CreateRenderMaterial(textureP2mPath);
+                        if (rmNew == null)
+                            continue;
+
+                        rmNew.TextureFilename = texPath;
+                        rmNew.MappingType = mappingType;
+                        rmNew.FixedAspectRatio = fixedAspect;
+                        rmNew.Width = widthM;
+                        rmNew.Height = heightM;
+                        rmNew.RotationAngle = rotDeg;
+                        rmNew.XPosition = xPosM;
+                        rmNew.YPosition = yPosM;
+                        rmNew.DoubleSided = doubleSided;
+                        rmNew.Ambient = ambient;
+                        rmNew.Diffuse = diffuse;
+                        rmNew.Specular = specular;
+                        rmNew.Glossy = glossy;
+                        rmNew.Reflectivity = reflectivity;
+                        rmNew.ColorForm = 4;
+                        rmNew.PrimaryColor = primaryColor;
+
+                        if (ents != null && ents.Length > 0)
+                        {
+                            foreach (object e in ents)
+                            {
+                                if (e != null) rmNew.AddEntity(e);
+                            }
+                        }
+                        else
+                        {
+                            rmNew.AddEntity(doc);
+                        }
+
+                        AddRenderMaterialToActiveDisplayState(ext, rmNew, dsName, out _, out _);
+
+                        migratedItems.Add(new Dictionary<string, object>
+                        {
+                            { "configuration", cfgName },
+                            { "display_state", dsName },
+                            { "old_p2m", Path.GetFileName(oldP2mFull ?? string.Empty) },
+                            { "new_p2m", Path.GetFileName(textureP2mPath) },
+                            { "texture", Path.GetFileName(texPath) },
+                            { "entity_count", ents != null ? ents.Length : 1 },
+                            { "rotation_deg", Math.Round(rotDeg, 1) }
+                        });
+                    }
+                }
+
+                if (cfg != null && !string.IsNullOrEmpty(cfgStartDs) && dsList.Length > 1)
+                {
+                    try { cfg.ApplyDisplayState(cfgStartDs); } catch { }
+                }
+            }
+
+            if (!string.IsNullOrEmpty(origCfgName) &&
+                !string.Equals(cfgMgr?.ActiveConfiguration?.Name, origCfgName, StringComparison.OrdinalIgnoreCase))
+            {
+                try { doc.ShowConfiguration2(origCfgName); } catch { }
+            }
+            if (!string.IsNullOrEmpty(origDsName) && cfgMgr?.ActiveConfiguration != null)
+            {
+                try { cfgMgr.ActiveConfiguration.ApplyDisplayState(origDsName); } catch { }
+            }
+
+            try { ext.UpdateRenderMaterialsInSceneGraph(true); } catch { }
+            try { doc.GraphicsRedraw2(); } catch { }
+
+            return new Dictionary<string, object>
+            {
+                { "applied", true },
+                { "mode", "migrate_visualize_textures" },
+                { "document", doc.GetTitle() },
+                { "configuration", origCfgName },
+                { "display_state", origDsName },
+                { "configurations_scanned", configNames.Length },
+                { "display_states_scanned", visitedDisplayStates.Count },
+                { "materials_inspected", inspectedCount },
+                { "already_visualize_safe", alreadyCleanCount },
+                { "migrated_count", migratedItems.Count },
+                { "applied_count", migratedItems.Count },
+                { "items", migratedItems },
+                { "seam_warnings", new List<Dictionary<string, object>>() },
+                { "has_seam_warnings", false }
+            };
         }
 
         private static void ApplySheen(RenderMaterial rm, string sheen)
@@ -1789,7 +2105,7 @@ namespace SolidWorksMcpServer.Tools
             // Shuffle slice/texture assignments WITHOUT replacement so N slices across N tiles assign 1-to-1 uniquely
             int[] poolAssignment = BuildPermutationAssignment(targets.Count, finalPool.Count, varyOffsets, effectiveSeed);
 
-            string p2mPath = ResolveP2mPath(app, p2mPreset, "satin_walnut");
+            string p2mPath = ResolveImageTextureP2mPath(app, p2mPreset);
             IModelDocExtension ext = doc.Extension;
 
             for (int i = 0; i < targets.Count; i++)
@@ -1911,6 +2227,7 @@ namespace SolidWorksMcpServer.Tools
                     { "target", t.Name },
                     { "kind", t.Kind },
                     { "texture", Path.GetFileName(chosenTex) },
+                    { "base_p2m", Path.GetFileName(p2mPath) },
                     { "plane", plan.PrimaryPlane },
                     { "grain_axis_3d", plan.ChosenGrainAxis3D },
                     { "width_in", Math.Round(resolvedWIn, 2) },
@@ -2096,8 +2413,10 @@ namespace SolidWorksMcpServer.Tools
                 string[] linkedStates = AsStringArray(src.GetLinkedDisplayStates());
                 bool sharedAcrossDisplayStates = !string.IsNullOrWhiteSpace(activeDisplayStateName) &&
                     linkedStates.Any(s => !string.Equals(s, activeDisplayStateName, StringComparison.OrdinalIgnoreCase));
+                bool needsVisualizeP2mUpgrade = NeedsVisualizeTextureP2mMigration(src.FileName, src.TextureFilename, app?.GetExecutablePath());
 
-                if (!sharedAcrossDisplayStates &&
+                if (!needsVisualizeP2mUpgrade &&
+                    !sharedAcrossDisplayStates &&
                     ((faceRm != null && faceRm.GetEntitiesCount() == 1 && t.Kind == "face") ||
                      (bodyRm != null && bodyRm.GetEntitiesCount() == 1 && t.Kind == "body")))
                 {
@@ -2105,7 +2424,8 @@ namespace SolidWorksMcpServer.Tools
                 }
                 else
                 {
-                    RenderMaterial rmNew = (RenderMaterial)ext.CreateRenderMaterial(src.FileName);
+                    string targetP2m = needsVisualizeP2mUpgrade ? ResolveImageTextureP2mPath(app, null) : src.FileName;
+                    RenderMaterial rmNew = (RenderMaterial)ext.CreateRenderMaterial(targetP2m);
                     if (!string.IsNullOrEmpty(src.TextureFilename))
                         rmNew.TextureFilename = src.TextureFilename;
                     rmNew.MappingType = src.MappingType;
